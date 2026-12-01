@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type Settings, type ToolsStatus } from './api';
+import { startAtLogin } from './platform';
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
   return <button className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />;
@@ -229,10 +230,10 @@ export function SettingsView({
         </div>
         <div className="setrow">
           <div className="l">
-            <b>Start Spool with Windows</b>
+            <b>Start Spool {startAtLogin}</b>
             <span>Starts quietly in the tray, so scheduled downloads run on time and the browser always finds it.</span>
           </div>
-          <Switch on={settings.startWithWindows} label="Start with Windows" onChange={(v) => save({ startWithWindows: v })} />
+          <Switch on={settings.startWithWindows} label={`Start ${startAtLogin}`} onChange={(v) => save({ startWithWindows: v })} />
         </div>
       </section>
     </div>

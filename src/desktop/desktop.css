@@ -57,10 +57,12 @@ button { cursor: pointer; }
 .thumb { width: 64px; height: 40px; border-radius: var(--radius-media); object-fit: cover; display: block; background: var(--raised); }
 .ftype { width: 64px; height: 40px; border-radius: var(--radius-media); background: var(--raised); display: grid; place-items: center; color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .02em; }
 
-/* ---- title bar (the windows have no Windows frame) ---- */
+/* ---- title bar (the windows have no system frame on Windows and Linux) ---- */
 .shell { display: flex; flex-direction: column; height: 100vh; }
 .tb { height: 40px; flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--border); background: var(--ground); }
 .tb-lead { display: flex; align-items: center; gap: 10px; padding-left: 14px; min-width: 0; flex: 0 1 auto; }
+/* macOS: room for the system's traffic-light buttons */
+.tb.mac .tb-lead { padding-left: 82px; }
 .tb-name { font: 600 13px/1 var(--font-display); white-space: nowrap; }
 .tb-title { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tb-pct { color: var(--accent); font-weight: 600; font-size: 13px; flex: none; }

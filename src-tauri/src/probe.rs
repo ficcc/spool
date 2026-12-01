@@ -6,7 +6,7 @@ use crate::engine_http;
 use crate::engine_ytdlp::{base_args, work_dir, write_cookies};
 use crate::jobs::{Cookie, FormatOption};
 use crate::tools::Tools;
-use crate::util::CREATE_NO_WINDOW;
+use crate::util::NoWindow;
 use anyhow::{anyhow, bail, Result};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
@@ -118,7 +118,7 @@ pub async fn video(tools: &Tools, url: &str, cookies: &[Cookie], audio_format: &
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
+            .no_window()
             .kill_on_drop(true)
             .output(),
     )

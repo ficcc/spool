@@ -1,11 +1,9 @@
-//! The person's choices, saved in %LOCALAPPDATA%\com.streampulse.app\settings.json.
+//! The person's choices, saved in settings.json in the data folder (see util::data_dir).
 
 use crate::util::data_dir;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use winreg::enums::HKEY_CURRENT_USER;
-use winreg::RegKey;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -17,6 +15,7 @@ pub struct Settings {
     pub audio_format: String,
     /// Empty = Downloads\Spool
     pub download_dir: String,
+    /// Start at sign-in (Windows, macOS and Linux alike; the name is from the Windows-only days).
     pub start_with_windows: bool,
     /// Take over downloads the browser starts.
     pub catch_downloads: bool,
@@ -96,10 +95,12 @@ impl SettingsStore {
     }
 }
 
-const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-
 /// "Start Spool with Windows": a per-user Run entry that starts it in the tray.
+#[cfg(windows)]
 pub fn set_run_at_login(on: bool) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let Ok((key, _)) = hkcu.create_subkey(RUN_KEY) else { return };
     if on {
@@ -113,4 +114,84 @@ pub fn set_run_at_login(on: bool) {
     {
         let _ = key.delete_value("StreamPulse");
     }
+}
+
+/// "Start Spool when you sign in" on macOS: a per-user LaunchAgent that starts it in the tray.
+#[cfg(target_os = "macos")]
+pub fn set_run_at_login(on: bool) {
+    let Some(home) = dirs::home_dir() else { return };
+    let dir = home.join("Library").join("LaunchAgents");
+    let plist = dir.join(format!("{}.plist", crate::register::HOST_NAME));
+    if !on {
+        let _ = std::fs::remove_file(&plist);
+        return;
+    }
+    let Ok(exe) = crate::util::self_exe() else { return };
+    let body = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe}</string>
+    <string>--background</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+"#,
+        label = crate::register::HOST_NAME,
+        exe = xml_escape(&exe.display().to_string()),
+    );
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&plist, body);
+}
+
+#[cfg(target_os = "macos")]
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// "Start Spool when you sign in" on Linux: an XDG autostart entry that starts it in the tray.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn set_run_at_login(on: bool) {
+    let Some(config) = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| dirs::home_dir().map(|h| h.join(".config")))
+    else {
+        return;
+    };
+    let dir = config.join("autostart");
+    let file = dir.join("spool.desktop");
+    if !on {
+        let _ = std::fs::remove_file(&file);
+        return;
+    }
+    let Ok(exe) = crate::util::self_exe() else { return };
+    // Desktop Entry quoting: the path goes in double quotes, where " ` $ \ take a backslash, and
+    // every backslash is then doubled again because the whole value is an escaped string; % is a
+    // field code, so it is doubled too.
+    let quoted: String = exe
+        .display()
+        .to_string()
+        .chars()
+        .map(|c| match c {
+            '\\' => r"\\\\".to_string(),
+            '"' | '`' | '$' => format!(r"\\{c}"),
+            '%' => "%%".to_string(),
+            _ => c.to_string(),
+        })
+        .collect();
+    let body = format!(
+        "[Desktop Entry]\nType=Application\nName=Spool\nComment=Spool download manager\nExec=\"{quoted}\" --background\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+    );
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&file, body);
 }

@@ -7,6 +7,9 @@ use crate::util::{clean_name, file_name_from_url, format_bytes, unique_path};
 use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+#[cfg(windows)]
 use std::os::windows::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -444,7 +447,10 @@ async fn fetch_part(c: PartCtx) -> Result<()> {
 
 fn write_all_at(file: &std::fs::File, mut buf: &[u8], mut offset: u64) -> std::io::Result<()> {
     while !buf.is_empty() {
+        #[cfg(windows)]
         let n = file.seek_write(buf, offset)?;
+        #[cfg(unix)]
+        let n = file.write_at(buf, offset)?;
         buf = &buf[n..];
         offset += n as u64;
     }

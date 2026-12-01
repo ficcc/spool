@@ -13,9 +13,12 @@ const versions = {
 };
 const tag = process.argv[2]?.replace(/^refs\/tags\//, '').replace(/^v/, '');
 const wanted = tag || versions['src-tauri/tauri.conf.json'];
+// A tag with a suffix (v1.0.1-test) builds that version as a separate test draft, so it never
+// lands on the real v1.0.1 release.
+const matches = (v) => v === wanted || wanted.startsWith(`${v}-`);
 let ok = true;
 for (const [file, v] of Object.entries(versions)) {
-  const match = v === wanted;
+  const match = matches(v);
   ok &&= match;
   console.log(`${match ? 'ok  ' : 'DIFF'}  ${v.padEnd(10)} ${file}`);
 }
