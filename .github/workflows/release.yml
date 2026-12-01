@@ -76,7 +76,8 @@ jobs:
           Copy-Item "release/spool-extension-${v}-store.zip" "$pub/spool-extension-${v}-store.zip"
           # this version's notes, from its section of CHANGELOG.md
           $log = Get-Content CHANGELOG.md -Raw
-          $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($v))\s*$(.*?)(?=^## |\z)")
+          $pattern = '(?ms)^## ' + [regex]::Escape($v) + '\s*$(.*?)(?=^## |\z)'
+          $m = [regex]::Match($log, $pattern)
           $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Spool $v" }
           $notes += "`n`n**Install:** run ``Spool-setup.exe``, then add the browser extension: unzip ``spool-extension.zip`` and drag the folder onto edge://extensions or chrome://extensions with Developer mode on. Full guide: https://ficcc.github.io/spool/extension.html"
           Set-Content release/notes.md $notes
