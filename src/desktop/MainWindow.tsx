@@ -116,6 +116,8 @@ export function MainWindow() {
     return c;
   }, [visible]);
   const list = visible.filter((j) => inView(j, view));
+  // "Clear finished": what this view shows that is over (saved, failed or cancelled). Files stay.
+  const finishedHere = list.filter((j) => j.status === 'done' || j.status === 'error' || j.status === 'cancelled');
   const sel = jobs.find((j) => j.id === selected) || list[0] || null;
 
   // The title row's one finding: what's moving, how long, and what needs you.
@@ -348,7 +350,19 @@ export function MainWindow() {
                         {view === 'all' && streamTabs.length > 0 && <BrowserStrip tabs={streamTabs.slice(0, 3)} total={streamTabs.length} onMore={() => setView('tabs')} />}
                         <div className="listhead">
                           <h2>{view === 'all' ? 'All downloads' : VIEW_TITLE[view]}</h2>
-                          <span className="meta num">{list.length} {list.length === 1 ? 'download' : 'downloads'} · newest first</span>
+                          <div className="listtools">
+                            <span className="meta num">{list.length} {list.length === 1 ? 'download' : 'downloads'} · newest first</span>
+                            {finishedHere.length > 0 && (
+                              <button
+                                className="btn sm"
+                                title="Take saved, failed and cancelled downloads off this list. The files stay in your folder."
+                                onClick={() => void api.remove(finishedHere.map((j) => j.id))}
+                              >
+                                <Icon name="check" />
+                                Clear finished ({finishedHere.length})
+                              </button>
+                            )}
+                          </div>
                         </div>
                         {list.length === 0 ? (
                           <div className="empty">

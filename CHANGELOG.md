@@ -2,6 +2,10 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## 1.0.1
+
+- Clear finished: one button above the downloads list takes saved, failed and cancelled downloads off the list. The files stay in your folder.
+
 ## 1.0.0
 
 The first public release of Spool for Windows and its browser extension.

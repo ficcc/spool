@@ -151,6 +151,7 @@ h1 { font: 600 20px/28px var(--font-display); margin: 0; }
 .listhead { display: flex; justify-content: space-between; align-items: center; margin: 24px 0 6px; gap: 12px; }
 .listhead h2 { font: 600 16px/22px var(--font-display); margin: 0; }
 .listhead .meta { color: var(--faint); font-size: 13px; }
+.listtools { display: flex; align-items: center; gap: 14px; }
 table.list { width: 100%; border-collapse: collapse; }
 .list th { text-align: left; font-weight: 400; color: var(--faint); font-size: 12px; height: 36px; padding: 0 10px; }
 .list th.num, .list td.num { text-align: right; }
