@@ -25,6 +25,22 @@ if (lanes.length) {
   }
 }
 
+// ---- the film: nothing loads from YouTube until it's asked for; then the player takes the poster's place ----
+document.querySelectorAll('[data-youtube]').forEach((a) =>
+  a.addEventListener('click', (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; // a new tab goes to YouTube itself
+    e.preventDefault();
+    const frame = document.createElement('iframe');
+    frame.src = `https://www.youtube-nocookie.com/embed/${a.dataset.youtube}?autoplay=1&rel=0&playsinline=1`;
+    frame.title = 'Spool: a one-minute film';
+    frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = 'strict-origin-when-cross-origin';
+    a.replaceWith(frame);
+    frame.focus();
+  }),
+);
+
 // ---- Paste a link: what Spool would do with it (the same rules the app uses) ----
 const input = document.getElementById('link');
 const answer = document.getElementById('answer');

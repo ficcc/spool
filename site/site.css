@@ -103,6 +103,18 @@ section { padding-top: clamp(120px, 14vw, 200px); }
 .bar p { line-height: 1.4; max-width: 24ch; }
 .bar .s1 p, .bar .s2 p { color: var(--muted); }
 
+/* ---- the film: a poster until you press play, then YouTube's player in its place ---- */
+.film .head { margin-bottom: 48px; }
+.film figure { margin: 0; }
+.film-play, .film iframe { display: block; position: relative; width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 14px; overflow: hidden; background: var(--surface); }
+.film-play img { width: 100%; height: 100%; object-fit: cover; transition: transform .8s var(--ease); }
+.film-play:hover img { transform: scale(1.012); }
+.film-btn { position: absolute; right: clamp(14px, 2vw, 28px); bottom: clamp(14px, 2vw, 28px); display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 26px 0 20px; border-radius: 999px; background: var(--accent); color: #000; font: 600 var(--s-body)/1 var(--font); transition: background .15s, transform .08s; }
+.film-btn svg { width: 18px; height: 18px; }
+.film-play:hover .film-btn { background: #ff8f52; }
+.film-play:active .film-btn { transform: scale(.98); }
+.film figcaption { color: var(--faint); font-size: var(--s-small); margin-top: 14px; max-width: 72ch; }
+
 /* ---- statements on colour fields ---- */
 .fields { padding-top: clamp(120px, 14vw, 200px); }
 .field { min-height: 62svh; padding: 28px var(--margin); display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: auto 1fr auto; }
@@ -253,6 +265,8 @@ section { padding-top: clamp(120px, 14vw, 200px); }
   .choice .two { flex-direction: column; gap: 12px; width: 72%; }
   .choice .two .btn { width: 100%; }
   .pair .show { grid-template-columns: minmax(0, 1fr); }
+  .film-btn { height: 38px; padding: 0 15px 0 12px; gap: 7px; font-size: 15px; }
+  .film-btn svg { width: 14px; height: 14px; }
   .footer .word { font-size: 40vw; }
   .faq dl { gap: 56px; }
 }
