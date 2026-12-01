@@ -2,6 +2,15 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## 1.0.3
+
+Instagram downloads work. This release updates the browser extension: download the new `spool-extension.zip`, or if you loaded the extension from a folder, replace that folder and press the reload arrow on Spool in your browser's extensions page.
+
+- **Reels and posts:** on Instagram, Spool lists the video you're watching as "Instagram · best quality" and saves it as one file with picture and sound. Before, it listed pieces of the video that saved without sound or not at all.
+- **Stories:** the story you're watching is listed as "Story by" and the account's name, and saved as one file, with your Instagram login. (yt-dlp can't download Instagram stories at the moment, so Spool takes the story's file from the page itself.)
+- **Fewer broken entries on Instagram and Facebook:** the slices their players load are no longer listed as videos.
+- The app itself only has a new version number.
+
 ## 1.0.2
 
 Spool for macOS and Linux.
