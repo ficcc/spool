@@ -77,7 +77,7 @@ function renderStreams(note) {
     info.style.minWidth = '0';
     info.appendChild(el('div', 't', s.label || s.title || 'Video'));
     const meta = el('div', 's');
-    const kind = s.format === 'YOUTUBE' ? 'YouTube · best quality' : s.format === 'HLS' || s.format === 'DASH' ? `${s.format} stream` : s.format;
+    const kind = s.format === 'YOUTUBE' ? 'YouTube · best quality' : s.site ? `${s.site} · best quality` : s.format === 'HLS' || s.format === 'DASH' ? `${s.format} stream` : s.format;
     meta.appendChild(el('span', 'num', [kind, s.resolution, size(s.size)].filter(Boolean).join(' · ')));
     const chips = el('span', 'chips');
     if (AUDIO_FORMATS.has(s.format)) {
@@ -181,7 +181,7 @@ async function renderApp() {
   // Pages with nothing found: Spool can still try the page with yt-dlp.
   const box = $('helperBox');
   box.hidden = true;
-  if (st?.installed && tab?.url && /^https?:/i.test(tab.url) && !streams.some((s) => s.format === 'YOUTUBE')) {
+  if (st?.installed && tab?.url && /^https?:/i.test(tab.url) && !streams.some((s) => s.format === 'YOUTUBE' || s.site)) {
     box.textContent = '';
     box.className = 'helper';
     if (self.SPOOL_STORE_BUILD && /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be)\//i.test(tab.url || '')) {

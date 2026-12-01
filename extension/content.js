@@ -498,7 +498,7 @@
               <div class="item" title="${escapeHtml(s.url)}">
                 <div class="info">
                   <div class="title">${escapeHtml(s.label || 'Video')}</div>
-                  <div class="meta">${s.format === 'YOUTUBE' ? 'YouTube &bull; best quality' : `${escapeHtml(s.format || 'MP4')}${s.resolution ? ' &bull; ' + escapeHtml(s.resolution) : ''} &bull; ${formatSize(s.size)}`}</div>
+                  <div class="meta">${s.format === 'YOUTUBE' ? 'YouTube &bull; best quality' : s.site ? `${escapeHtml(s.site)} &bull; best quality` : `${escapeHtml(s.format || 'MP4')}${s.resolution ? ' &bull; ' + escapeHtml(s.resolution) : ''} &bull; ${formatSize(s.size)}`}</div>
                 </div>
                 <div class="acts">
                   <button class="act" data-idx="${idx}" data-mode="video">${AUDIO_FORMATS.has(s.format) ? 'Save' : 'Video'}</button>
@@ -589,6 +589,65 @@
     safeSendMessage({ type: 'REPORT_PAGE_VIDEO', url, title, replace: isTop, thumbnail });
   }
 
+  // ---- Instagram: the post, reel or story being watched goes to Spool as its page link ----
+  // Instagram's player loads picture and sound separately, in byte slices, so nothing the
+  // network shows is a whole video. yt-dlp downloads it from the page link instead, joining
+  // picture and sound, and with the person's Instagram login (stories need it).
+  const isInstagramHost = /(^|\.)instagram\.com$/i.test(location.hostname);
+  let lastInstagramKey = null;
+
+  /** The canonical link of a post, reel or story, or '' when the address is none of those. */
+  function instagramUrl(href) {
+    try {
+      const u = new URL(href, location.href);
+      if (!/(^|\.)instagram\.com$/i.test(u.hostname)) return '';
+      const story = u.pathname.match(/^\/stories\/([^/]+)\/(\d+)/);
+      if (story) return `https://www.instagram.com/stories/${story[1]}/${story[2]}/`;
+      const post = u.pathname.match(/^\/(?:[^/]+\/)?(p|tv|reels?)\/([\w-]+)/);
+      if (post && post[2] !== 'audio') return `https://www.instagram.com/${post[1] === 'reels' ? 'reel' : post[1]}/${post[2]}/`;
+    } catch {
+      // not an address
+    }
+    return '';
+  }
+
+  function instagramTitle(url) {
+    const t = document.title.replace(/\s*[•·|]\s*Instagram\s*$/i, '').trim();
+    if (t && !/^instagram$/i.test(t)) return t;
+    return url.includes('/stories/') ? 'Instagram story' : 'Instagram video';
+  }
+
+  function reportInstagram(url, replace) {
+    safeSendMessage({ type: 'REPORT_PAGE_VIDEO', url, title: instagramTitle(url), replace, format: 'PAGE', site: 'Instagram' });
+  }
+
+  // A post, reel or story page: listed once it shows a video (photo posts have none).
+  function checkInstagram() {
+    const url = instagramUrl(location.href);
+    const hasVideo = Boolean(url && document.querySelector('video'));
+    const key = `${url}|${hasVideo}`;
+    if (key === lastInstagramKey) return;
+    lastInstagramKey = key;
+    if (url && hasVideo) reportInstagram(url, true);
+  }
+
+  // The feed: a video that starts playing is listed by its post's own link, found in the post
+  // (the <article>) that holds it.
+  function onInstagramPlay(e) {
+    const video = e.target;
+    if (!(video instanceof HTMLVideoElement) || instagramUrl(location.href)) return;
+    for (let el = video.parentElement; el && el !== document.body; el = el.parentElement) {
+      for (const a of el.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')) {
+        const url = instagramUrl(a.getAttribute('href'));
+        if (url) {
+          reportInstagram(url, false);
+          return;
+        }
+      }
+      if (el.tagName === 'ARTICLE') return;
+    }
+  }
+
   let initialized = false;
   function init() {
     if (initialized) return;
@@ -598,6 +657,11 @@
       checkYouTube();
       setInterval(checkYouTube, 1000);
       document.addEventListener('yt-navigate-finish', checkYouTube);
+    }
+    if (isInstagramHost && isTop && !self.SPOOL_STORE_BUILD) {
+      checkInstagram();
+      setInterval(checkInstagram, 1000); // Instagram changes pages without reloading
+      document.addEventListener('play', onInstagramPlay, true);
     }
 
     new MutationObserver(scheduleScan).observe(document.documentElement, {

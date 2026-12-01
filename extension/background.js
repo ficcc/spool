@@ -116,7 +116,19 @@ function isSegmentUrl(url, contentType) {
   } catch {
     // keep raw
   }
-  return SEGMENT_EXT_RE.test(path) || SEGMENT_PATH_RE.test(path);
+  return SEGMENT_EXT_RE.test(path) || SEGMENT_PATH_RE.test(path) || isByteSliceUrl(url);
+}
+
+// Instagram's and Facebook's players ask their CDN for a video in slices, by putting the byte
+// range in the address (…&bytestart=0&byteend=999), and the CDN sends only that slice, picture
+// or sound but never both. Such an address is never a whole video, so it is never listed.
+function isByteSliceUrl(url) {
+  try {
+    const params = new URL(url).searchParams;
+    return params.has('bytestart') || params.has('byteend');
+  } catch {
+    return false;
+  }
 }
 
 const HELPER_HOST = 'com.streampulse.ytdlp';
@@ -170,6 +182,7 @@ async function upsertStream(tabId, stream) {
   if (tabId == null || tabId < 0 || !stream.url) return;
   const cleanUrl = normalizeStreamUrl(stream.url);
   if (!/^https?:/i.test(cleanUrl)) return;
+  if (isByteSliceUrl(cleanUrl)) return;
   const list = await getStoredStreams(tabId);
 
   const existing = list.find((item) => item.url === cleanUrl);
@@ -208,6 +221,8 @@ async function upsertStream(tabId, stream) {
     size: stream.size || 0,
     resolution: stream.resolution || '',
     thumbnail: stream.thumbnail || '',
+    // the site whose page link yt-dlp downloads ("Instagram"), for the list's label
+    site: stream.site || '',
     discoveredAt: Date.now(),
   });
   list.sort((a, b) => priorityOf(b) - priorityOf(a) || b.discoveredAt - a.discoveredAt);
@@ -1190,13 +1205,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'REPORT_PAGE_VIDEO') {
-    // A YouTube video page (or an embedded YouTube player) told us which video it shows.
+    // A YouTube video page (or an embedded YouTube player), or an Instagram post, reel or story,
+    // told us which video it shows. Spool downloads it from that page link with yt-dlp.
     const tabId = sender.tab?.id;
     if (tabId == null || STORE_BUILD) return;
+    const format = msg.format === 'PAGE' ? 'PAGE' : 'YOUTUBE';
     void (async () => {
       if (msg.replace) {
         const list = await getStoredStreams(tabId);
-        const kept = list.filter((s) => s.format !== 'YOUTUBE' || s.url === msg.url);
+        const kept = list.filter((s) => s.format !== format || s.url === msg.url);
         if (kept.length !== list.length) {
           list.length = 0;
           list.push(...kept);
@@ -1204,7 +1221,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
       if (msg.url) {
-        await upsertStream(tabId, { url: msg.url, title: msg.title || '', pageUrl: msg.url, format: 'YOUTUBE', thumbnail: msg.thumbnail || '' });
+        await upsertStream(tabId, {
+          url: msg.url,
+          title: msg.title || '',
+          pageUrl: msg.url,
+          format,
+          thumbnail: msg.thumbnail || '',
+          site: msg.site || '',
+        });
       }
       sendResponse({ ok: true });
     })();
