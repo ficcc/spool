@@ -2,10 +2,12 @@
 
 <h1 align="center">Spool</h1>
 
-<p align="center">A free download manager for Windows. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
+<p align="center">A free download manager for Windows, macOS and Linux. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
 
 <p align="center">
   <a href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe"><strong>Download for Windows</strong></a> ·
+  <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.dmg"><strong>macOS</strong></a> ·
+  <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage"><strong>Linux</strong></a> ·
   <a href="https://ficcc.github.io/spool/extension.html">Add the browser extension</a> ·
   <a href="https://ficcc.github.io/spool/">Website</a> ·
   <a href="https://ficcc.github.io/spool/privacy.html">Privacy</a>
@@ -20,14 +22,19 @@
 - **Stops where you stop.** Pause a download, quit Spool, restart the PC: each part carries on from the byte it reached.
 - **Videos and audio from YouTube and 1000+ sites**, through [yt-dlp](https://github.com/yt-dlp/yt-dlp), with the quality list and real sizes before you start. Streams (HLS and DASH) are joined into one MP4 by [ffmpeg](https://ffmpeg.org).
 - **Every download gets its own window**: confirm the name, quality, folder and connections, then watch it there or hide it to the tray.
-- **Schedule** a download for later, and start Spool with Windows so schedules run.
+- **Schedule** a download for later, and start Spool when you sign in so schedules run.
 - **Your login comes along.** Files you can open in the browser download too: the site's cookies go with that one download and are never stored.
 - **Asks before it updates.** Each time it opens, Spool checks for a newer yt-dlp and asks. Nothing installs by itself.
 
 ## Install
 
-1. Download [`Spool-setup.exe`](https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe) and run it. It installs for your Windows user only, without admin rights. The installer isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info**, then **Run anyway**.
-2. Add the browser extension: download [`spool-extension.zip`](https://github.com/ficcc/spool/releases/latest/download/spool-extension.zip), extract it, open `edge://extensions` or `chrome://extensions`, turn on **Developer mode** and drag the folder onto the page. The [step-by-step guide](https://ficcc.github.io/spool/extension.html) has pictures.
+1. Install the app:
+   - **Windows 10 and 11:** download [`Spool-setup.exe`](https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe) and run it. It installs for your Windows user only, without admin rights. The installer isn't code-signed yet, so Windows SmartScreen may warn you: choose **More info**, then **Run anyway**.
+   - **macOS 10.15 or later** (Apple silicon and Intel): download [`Spool.dmg`](https://github.com/ficcc/spool/releases/latest/download/Spool.dmg), open it and drag Spool to Applications. The app isn't signed by Apple, so Gatekeeper stops it the first time: right-click Spool in Applications, choose **Open**, then **Open** again.
+   - **Linux** (64-bit Intel or AMD): [`Spool.deb`](https://github.com/ficcc/spool/releases/latest/download/Spool.deb) for Debian and Ubuntu (`sudo apt install ./Spool.deb`), or [`Spool.AppImage`](https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage) for other distributions (`chmod +x Spool.AppImage`, then run it). The tray icon needs libayatana-appindicator, which most desktops have.
+
+   The macOS and Linux versions are newer than the Windows one. If something doesn't work, [open an issue](https://github.com/ficcc/spool/issues).
+2. Open Spool once, so your browsers learn where it is. Then add the browser extension: download [`spool-extension.zip`](https://github.com/ficcc/spool/releases/latest/download/spool-extension.zip), extract it, open `edge://extensions` or `chrome://extensions`, turn on **Developer mode** and drag the folder onto the page. The [step-by-step guide](https://ficcc.github.io/spool/extension.html) has pictures.
 3. The first time Spool opens, it offers to set up its video tools (yt-dlp, ffmpeg and a small JavaScript runtime). Nothing downloads until you say yes. Plain files work without them.
 
 Spool used to be called StreamPulse. Installing Spool removes StreamPulse first and keeps your downloads list and settings.
@@ -38,18 +45,22 @@ Spool has no servers, no accounts and no analytics. It connects only to the site
 
 ## Build it yourself
 
-You need Windows 10 or 11, [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs) (stable) and the [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) runtime (already on Windows 11).
+You need [Node.js](https://nodejs.org) 22 and [Rust](https://rustup.rs) (stable), plus:
+
+- **Windows 10 or 11:** the [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) runtime (already on Windows 11).
+- **macOS:** the Xcode command line tools (`xcode-select --install`).
+- **Linux:** WebKitGTK and the tray library, on Debian and Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev build-essential`.
 
 ```powershell
 npm ci
 npx tauri dev          # run it while you work on it
-npx tauri build        # the installer lands in src-tauri\target\release\bundle\nsis
+npx tauri build        # the installer lands in src-tauri/target/release/bundle/ (nsis, dmg, or deb and appimage)
 node scripts/package-extension.mjs   # the extension zips land in release\
 ```
 
 | Folder | What's in it |
 | --- | --- |
-| `src-tauri/` | The Windows app in Rust (Tauri 2): the download engines, the yt-dlp and ffmpeg runner, the tray, and the link to the browser extension. |
+| `src-tauri/` | The app in Rust (Tauri 2), for Windows, macOS and Linux: the download engines, the yt-dlp and ffmpeg runner, the tray, and the link to the browser extension. |
 | `src/desktop/` | The app's windows, in React. |
 | `extension/` | The browser extension (Manifest V3). |
 | `site/` | The website, published to GitHub Pages. |
@@ -60,7 +71,7 @@ node scripts/package-extension.mjs   # the extension zips land in release\
 
 1. Put the new version number in `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `package.json` and `extension/manifest.json`, and add a section for it at the top of `CHANGELOG.md`. `node scripts/check-version.mjs` shows what each file says.
 2. Commit, then tag and push: `git tag v1.0.1` and `git push origin v1.0.1`.
-3. GitHub Actions builds the installer and both extension zips and puts them on a draft release with the changelog section as its notes. Check it and press **Publish**. The website's download buttons always point at the newest published release.
+3. GitHub Actions builds the Windows installer, the macOS disk image, the Linux AppImage and .deb, and both extension zips, and puts them on one draft release with the changelog section as its notes. Check it and press **Publish**. The website's download buttons always point at the newest published release.
 
 ## Good to know
 
@@ -70,6 +81,6 @@ node scripts/package-extension.mjs   # the extension zips land in release\
 
 ## Licence
 
-[MIT](LICENSE). Spool runs [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), [ffmpeg](https://ffmpeg.org) (GPL builds from [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds)) and [QuickJS](https://github.com/quickjs-ng/quickjs) (MIT) as separate programs, downloaded from their own releases when you agree. The extension includes a GPL build of [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (GPL-2.0-or-later, see `extension/ffmpeg/NOTICE.txt`), used only to save streams when the app isn't installed.
+[MIT](LICENSE). Spool runs [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), [ffmpeg](https://ffmpeg.org) (GPL builds from [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) on Windows and Linux, and from [ffmpeg.martin-riedl.de](https://ffmpeg.martin-riedl.de) on macOS) and [QuickJS](https://github.com/quickjs-ng/quickjs) (MIT) as separate programs, downloaded from their own releases when you agree. The extension includes a GPL build of [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) (GPL-2.0-or-later, see `extension/ffmpeg/NOTICE.txt`), used only to save streams when the app isn't installed.
 
 Spool isn't affiliated with YouTube, Google, Microsoft or any site it downloads from.

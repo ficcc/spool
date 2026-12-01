@@ -43,16 +43,30 @@ pub fn open_download_window(app: &AppHandle, job_id: &str) {
     // event handling deadlocks.
     tauri::async_runtime::spawn(async move {
         let url = WebviewUrl::App(format!("index.html#/download/{id}").into());
-        let _ = WebviewWindowBuilder::new(&app2, &label, url)
+        let builder = WebviewWindowBuilder::new(&app2, &label, url)
             .title("Spool")
-            .decorations(false)
             .inner_size(480.0, 720.0)
             .min_inner_size(420.0, 520.0)
             .resizable(true)
             .center()
-            .focused(true)
-            .build();
+            .focused(true);
+        let _ = with_title_bar(builder).build();
     });
+}
+
+/// Windows and Linux: no system frame, Spool draws its own title bar. macOS: the system's
+/// traffic-light buttons over Spool's bar (it leaves room for them and hides its own buttons).
+#[cfg(not(target_os = "macos"))]
+fn with_title_bar<'a, R: tauri::Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
+    b.decorations(false)
+}
+
+#[cfg(target_os = "macos")]
+fn with_title_bar<'a, R: tauri::Runtime, M: Manager<R>>(b: WebviewWindowBuilder<'a, R, M>) -> WebviewWindowBuilder<'a, R, M> {
+    b.decorations(true)
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(14.0, 13.0))
 }
 
 // ---------- tray ----------
@@ -231,7 +245,7 @@ fn show_job(id: String) {
 #[tauri::command]
 fn open_job_file(id: String) {
     if let Some(p) = core().jobs.get(&id).and_then(|j| j.paths.first().cloned()) {
-        let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
+        util::open_path(std::path::Path::new(&p));
     }
 }
 
@@ -253,7 +267,7 @@ fn open_extension_folder(app: AppHandle) {
     let bundled = app.path().resource_dir().map(|d| d.join("extension")).ok().filter(|d| d.join("manifest.json").is_file());
     let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("extension");
     let dir = bundled.unwrap_or(dev);
-    let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+    util::open_path(&dir);
 }
 
 #[tauri::command]
@@ -479,6 +493,14 @@ pub fn run() {
             show_in_main,
             app_info
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Spool");
+        .build(tauri::generate_context!())
+        .expect("error while running Spool")
+        .run(|_app, _event| {
+            // macOS: clicking the Dock icon brings back the main window after it was closed to
+            // the tray.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_main_window(_app);
+            }
+        });
 }

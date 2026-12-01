@@ -1,21 +1,32 @@
-//! The link to the browser extension. Chrome/Edge start "Spool.exe chrome-extension://…"
-//! as a native-messaging host (see host.rs); that small process connects to this named pipe
-//! and relays JSON messages both ways, one per line.
+//! The link to the browser extension. Chrome/Edge start "Spool chrome-extension://…"
+//! as a native-messaging host (see host.rs); that small process connects to this app and
+//! relays JSON messages both ways, one per line. The connection is a named pipe on Windows and
+//! a Unix domain socket in the app's data folder on macOS and Linux.
 
 use crate::core::{self, StartRequest};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::Emitter;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::windows::named_pipe::ServerOptions;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
+/// STREAMPULSE_PIPE gives a test copy its own channel, so the person's browser never joins it.
+fn channel() -> String {
+    std::env::var("STREAMPULSE_PIPE").unwrap_or_else(|_| "streampulse".into())
+}
+
+#[cfg(windows)]
 pub fn pipe_name() -> String {
     let user = std::env::var("USERNAME").unwrap_or_else(|_| "user".into());
     let safe: String = user.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    // STREAMPULSE_PIPE gives a test copy its own channel, so the person's browser never joins it.
-    let channel = std::env::var("STREAMPULSE_PIPE").unwrap_or_else(|_| "streampulse".into());
-    format!(r"\\.\pipe\{channel}-{safe}")
+    format!(r"\\.\pipe\{}-{safe}", channel())
+}
+
+/// The socket lives in the person's own data folder, so it is theirs alone.
+#[cfg(unix)]
+pub fn pipe_name() -> String {
+    let safe: String = channel().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+    crate::util::data_dir().join(format!("{safe}.sock")).display().to_string()
 }
 
 #[derive(Default)]
@@ -41,7 +52,9 @@ impl ExtHub {
     }
 }
 
+#[cfg(windows)]
 pub fn spawn_server() {
+    use tokio::net::windows::named_pipe::ServerOptions;
     tauri::async_runtime::spawn(async move {
         let name = pipe_name();
         let mut first = true;
@@ -63,7 +76,39 @@ pub fn spawn_server() {
     });
 }
 
-async fn handle_client(pipe: tokio::net::windows::named_pipe::NamedPipeServer) {
+#[cfg(unix)]
+pub fn spawn_server() {
+    use std::os::unix::fs::PermissionsExt;
+    tauri::async_runtime::spawn(async move {
+        let path = std::path::PathBuf::from(pipe_name());
+        let listener = loop {
+            // A socket file left by an earlier run that did not quit cleanly; only one copy of
+            // the app runs per channel, so it is safe to replace.
+            let _ = std::fs::remove_file(&path);
+            match tokio::net::UnixListener::bind(&path) {
+                Ok(l) => break l,
+                Err(e) => {
+                    eprintln!("socket: {e}");
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                }
+            }
+        };
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        loop {
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tauri::async_runtime::spawn(handle_client(stream));
+                }
+                Err(e) => {
+                    eprintln!("socket: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+            }
+        }
+    });
+}
+
+async fn handle_client<S: AsyncRead + AsyncWrite + Send + 'static>(pipe: S) {
     let c = core::core().clone();
     let (reader, mut writer) = tokio::io::split(pipe);
     let (tx, mut rx) = unbounded_channel::<String>();

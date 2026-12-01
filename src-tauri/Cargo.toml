@@ -1,6 +1,6 @@
 [package]
 name = "streampulse"
-version = "1.0.1"
+version = "1.0.2"
 description = "Spool download manager"
 authors = ["Spool"]
 license = ""
@@ -30,8 +30,13 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 futures-util = "0.3"
 anyhow = "1"
 dirs = "5"
-winreg = "0.52"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [profile.release]
 codegen-units = 1

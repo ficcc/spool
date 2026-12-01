@@ -1,9 +1,12 @@
-//! Tells Chrome and Edge where Spool is, so the extension can talk to it. Done on
+//! Tells Chrome, Edge, Brave and Chromium where Spool is, so the extension can talk to it. Done on
 //! every start (per user, no admin rights), so moving or reinstalling the app just works.
+//!
+//! Windows: a manifest file in the data folder, and a registry key per browser pointing at it.
+//! macOS and Linux: the manifest itself, written into each browser's NativeMessagingHosts folder.
 
-use crate::util::data_dir;
-use winreg::enums::HKEY_CURRENT_USER;
-use winreg::RegKey;
+use crate::util::{data_dir, self_exe};
+#[cfg(unix)]
+use std::path::PathBuf;
 
 pub const HOST_NAME: &str = "com.streampulse.app";
 /// The extension IDs allowed to talk to the app: the GitHub download (fixed by the `key` in its
@@ -14,15 +17,8 @@ pub const EXTENSION_IDS: &[&str] = &[
     // "<edge add-ons id>",
 ];
 
-const BROWSER_KEYS: [&str; 3] = [
-    r"Software\Google\Chrome\NativeMessagingHosts",
-    r"Software\Microsoft\Edge\NativeMessagingHosts",
-    r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
-];
-
-pub fn register() -> anyhow::Result<()> {
-    let exe = std::env::current_exe()?;
-    let manifest_path = data_dir().join(format!("{HOST_NAME}.json"));
+fn manifest() -> anyhow::Result<Vec<u8>> {
+    let exe = self_exe()?;
     let manifest = serde_json::json!({
         "name": HOST_NAME,
         "description": "Spool download manager",
@@ -30,7 +26,24 @@ pub fn register() -> anyhow::Result<()> {
         "type": "stdio",
         "allowed_origins": EXTENSION_IDS.iter().map(|id| format!("chrome-extension://{id}/")).collect::<Vec<_>>(),
     });
-    std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest)?)?;
+    Ok(serde_json::to_vec_pretty(&manifest)?)
+}
+
+// ---------- Windows ----------
+
+#[cfg(windows)]
+const BROWSER_KEYS: [&str; 3] = [
+    r"Software\Google\Chrome\NativeMessagingHosts",
+    r"Software\Microsoft\Edge\NativeMessagingHosts",
+    r"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts",
+];
+
+#[cfg(windows)]
+pub fn register() -> anyhow::Result<()> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let manifest_path = data_dir().join(format!("{HOST_NAME}.json"));
+    std::fs::write(&manifest_path, manifest()?)?;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for base in BROWSER_KEYS {
         let (key, _) = hkcu.create_subkey(format!(r"{base}\{HOST_NAME}"))?;
@@ -40,7 +53,10 @@ pub fn register() -> anyhow::Result<()> {
 }
 
 /// Used by the uninstaller: removes the browser registration and the start-with-Windows entry.
+#[cfg(windows)]
 pub fn unregister() {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for base in BROWSER_KEYS {
         let _ = hkcu.delete_subkey_all(format!(r"{base}\{HOST_NAME}"));
@@ -49,4 +65,51 @@ pub fn unregister() {
         let _ = run.delete_value("Spool");
         let _ = run.delete_value("StreamPulse"); // earlier builds, under the old name
     }
+}
+
+// ---------- macOS and Linux ----------
+
+/// Each browser's own settings folder (it exists once the browser has been run).
+#[cfg(unix)]
+fn browser_dirs() -> Vec<PathBuf> {
+    let Some(home) = dirs::home_dir() else { return vec![] };
+    #[cfg(target_os = "macos")]
+    let (base, names) = (
+        home.join("Library").join("Application Support"),
+        ["Google/Chrome", "Chromium", "Microsoft Edge", "BraveSoftware/Brave-Browser"],
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (base, names) = (
+        std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".config")),
+        ["google-chrome", "chromium", "microsoft-edge", "BraveSoftware/Brave-Browser"],
+    );
+    names.iter().map(|n| base.join(n)).collect()
+}
+
+#[cfg(unix)]
+pub fn register() -> anyhow::Result<()> {
+    let body = manifest()?;
+    // Also kept in the data folder, like on Windows, so it is easy to find.
+    let _ = std::fs::write(data_dir().join(format!("{HOST_NAME}.json")), &body);
+    let mut last_err = None;
+    for browser in browser_dirs().into_iter().filter(|d| d.is_dir()) {
+        let hosts = browser.join("NativeMessagingHosts");
+        let written = std::fs::create_dir_all(&hosts).and_then(|_| std::fs::write(hosts.join(format!("{HOST_NAME}.json")), &body));
+        if let Err(e) = written {
+            last_err = Some(anyhow::anyhow!("{}: {e}", hosts.display()));
+        }
+    }
+    match last_err {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Removes the browser registration and the start-at-login entry (`Spool --unregister`).
+#[cfg(unix)]
+pub fn unregister() {
+    for browser in browser_dirs() {
+        let _ = std::fs::remove_file(browser.join("NativeMessagingHosts").join(format!("{HOST_NAME}.json")));
+    }
+    crate::settings::set_run_at_login(false);
 }

@@ -5,9 +5,8 @@
 
 use crate::jobs::{Cookie, JobManager, Stop, CANCEL, PAUSE, RUN};
 use crate::tools::Tools;
-use crate::util::{data_dir, format_bytes, CREATE_NO_WINDOW};
+use crate::util::{data_dir, format_bytes, NoWindow};
 use anyhow::{bail, Result};
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::Ordering;
@@ -166,14 +165,18 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
     }
     args.extend(["--".into(), run.url.clone()]);
 
-    let mut child = tokio::process::Command::new(tools.ytdlp())
+    let mut cmd = tokio::process::Command::new(tools.ytdlp());
+    // Its own process group on macOS and Linux, so stopping it also stops the ffmpeg it runs.
+    #[cfg(unix)]
+    cmd.process_group(0);
+    let mut child = cmd
         .args(&args)
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
+        .no_window()
         .spawn()?;
     let pid = child.id();
 
@@ -253,9 +256,10 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
                 let s = stop.load(Ordering::Relaxed);
                 if s != RUN {
                     stopped = s;
-                    // yt-dlp.exe runs a second process; end the whole tree.
+                    // yt-dlp runs further processes (its own second copy on Windows, ffmpeg);
+                    // end them all.
                     if let Some(pid) = pid {
-                        let _ = std::process::Command::new("taskkill").args(["/pid", &pid.to_string(), "/T", "/F"]).creation_flags(CREATE_NO_WINDOW).status();
+                        kill_tree(pid);
                     }
                     break;
                 }
@@ -284,4 +288,17 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
         return Ok(files);
     }
     bail!(errors.last().cloned().unwrap_or_else(|| format!("yt-dlp stopped (code {:?}).", status.code())))
+}
+
+#[cfg(windows)]
+fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill").args(["/pid", &pid.to_string(), "/T", "/F"]).no_window().status();
+}
+
+/// yt-dlp was started as the leader of its own process group, so the group has its id.
+#[cfg(unix)]
+fn kill_tree(pid: u32) {
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+    }
 }

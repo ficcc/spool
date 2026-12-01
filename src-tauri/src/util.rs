@@ -10,12 +10,15 @@ pub fn download_dir() -> PathBuf {
     base.join("Spool")
 }
 
-/// %LOCALAPPDATA%\com.streampulse.app: the app's own data (download list, settings, tools).
-/// Kept apart from the install folder (%LOCALAPPDATA%\Spool), so updating or
-/// uninstalling the app never touches it unless the person asks the uninstaller to.
+/// The app's own data (download list, settings, tools): %LOCALAPPDATA%\com.streampulse.app on
+/// Windows, ~/Library/Application Support/com.streampulse.app on macOS and
+/// ~/.local/share/com.streampulse.app on Linux.
+/// Kept apart from the install folder, so updating or uninstalling the app never touches it
+/// unless the person asks the uninstaller to.
 pub fn data_dir() -> PathBuf {
     let base = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir);
     let dir = base.join("com.streampulse.app");
+    #[cfg(windows)]
     if !dir.join("tools").join("yt-dlp.exe").exists() {
         let _ = std::fs::create_dir_all(dir.join("tools"));
         // carry over tools fetched by earlier builds (named StreamPulse), which kept data in ...\StreamPulse
@@ -31,12 +34,55 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
+/// A program's file name on this system: "ffmpeg.exe" on Windows, "ffmpeg" elsewhere.
+pub fn exe_name(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    }
+}
+
+/// The file browsers and the login item should start. Inside an AppImage the running binary sits
+/// in a temporary mount that disappears when the app quits, so the AppImage file itself is used.
+pub fn self_exe() -> std::io::Result<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if let Some(app_image) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Ok(app_image);
+    }
+    std::env::current_exe()
+}
+
+/// Lets a helper program run without flashing a console window on Windows (no-op elsewhere).
+pub trait NoWindow {
+    fn no_window(&mut self) -> &mut Self;
+}
+
+impl NoWindow for std::process::Command {
+    fn no_window(&mut self) -> &mut Self {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            self.creation_flags(CREATE_NO_WINDOW);
+        }
+        self
+    }
+}
+
+impl NoWindow for tokio::process::Command {
+    fn no_window(&mut self) -> &mut Self {
+        #[cfg(windows)]
+        self.creation_flags(CREATE_NO_WINDOW);
+        self
+    }
+}
+
 const RESERVED: [&str; 22] = [
     "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2",
     "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
 ];
 
-/// Makes a title safe to use as a Windows file name.
+/// Makes a title safe to use as a file name (by Windows' rules, the strictest, on every system).
 pub fn clean_name(raw: &str) -> String {
     let mut out: String = raw
         .chars()
@@ -95,14 +141,43 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Opens Explorer with the file selected (or the folder when the file is gone).
+/// Shows the file in the system's file manager, selected where the system allows it (Explorer and
+/// Finder do), or opens its folder (Linux, or when the file is gone).
 pub fn reveal(path: &Path) {
-    use std::os::windows::process::CommandExt;
     let target = if path.exists() { path.to_path_buf() } else { path.parent().map(Path::to_path_buf).unwrap_or_default() };
-    let arg = if target.is_file() { format!("/select,\"{}\"", target.display()) } else { format!("\"{}\"", target.display()) };
-    let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let arg = if target.is_file() { format!("/select,\"{}\"", target.display()) } else { format!("\"{}\"", target.display()) };
+        let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if target.is_file() {
+            cmd.arg("-R");
+        }
+        let _ = cmd.arg(&target).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let dir = if target.is_file() { target.parent().map(Path::to_path_buf).unwrap_or_default() } else { target };
+        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    }
 }
 
+/// Opens a file with its usual program, or a folder in the file manager.
+pub fn open_path(path: &Path) {
+    #[cfg(windows)]
+    let program = "explorer.exe";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
+#[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub fn format_bytes(b: f64) -> String {

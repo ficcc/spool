@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Spool: a free download manager for Windows</title>
-  <meta name="description" content="Spool catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped. Free and open source, for Windows 10 and 11." />
+  <title>Spool: a free download manager for Windows, macOS and Linux</title>
+  <meta name="description" content="Spool catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped. Free and open source, for Windows, macOS and Linux." />
   <link rel="icon" href="img/icon.svg" type="image/svg+xml" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Spool" />
-  <meta property="og:title" content="Spool: a free download manager for Windows" />
+  <meta property="og:title" content="Spool: a free download manager for Windows, macOS and Linux" />
   <meta property="og:description" content="Catches your browser's downloads, eight connections at once, and picks up where it stopped." />
   <meta property="og:url" content="https://ficcc.github.io/spool/" />
   <meta property="og:image" content="https://ficcc.github.io/spool/img/social-card.png" />
@@ -32,13 +32,14 @@
     </nav>
     <h1 class="name" aria-label="Spool">Sp<span class="lanes-o" data-ui aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i></span>ol</h1>
     <div class="foot wrap">
-      <p class="lede">A free download manager for Windows. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
+      <p class="lede">A free download manager for Windows, macOS and Linux. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
       <div class="act">
         <a class="btn primary" href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5 6.5l3 3 3-3M2.5 10.5v1.5a1.5 1.5 0 001.5 1.5h8a1.5 1.5 0 001.5-1.5v-1.5"/></svg>
           Download for Windows
         </a>
         <span class="meta">Windows 10 and 11 · about 10 MB · free and open source</span>
+        <span class="meta">Also for <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.dmg">macOS</a> and Linux (<a href="https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage">AppImage</a> · <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.deb">.deb</a>)</span>
         <a class="alt" href="extension.html">Then add the browser extension</a>
       </div>
     </div>
@@ -123,7 +124,8 @@
       <div class="row"><h2 id="faq-h">Questions</h2></div>
       <div class="row" data-rise><dt>Is it really free?</dt><dd>Yes. Spool is open source under the MIT licence, with no ads, no accounts and nothing to upgrade to.</dd></div>
       <div class="row" data-rise><dt>Why does Windows warn me when I run the installer?</dt><dd>The installer isn't code-signed yet, so SmartScreen doesn't recognise it. Choose More info, then Run anyway. Every release is built from the public source by GitHub Actions, so you can check what you're running.</dd></div>
-      <div class="row" data-rise><dt>Which browsers does it work with?</dt><dd>Chrome, Edge and Brave on Windows. The extension is a separate step; the <a href="extension.html">guide</a> takes two minutes.</dd></div>
+      <div class="row" data-rise><dt>Does it work on a Mac, or on Linux?</dt><dd>Yes, and these versions are newer than the Windows one, so <a href="https://github.com/ficcc/spool/issues">tell us</a> if something doesn't work. On a Mac (Apple silicon or Intel, macOS 10.15 or later), open <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.dmg">Spool.dmg</a> and drag Spool to Applications. It isn't signed by Apple yet, so the first time, right-click Spool in Applications and choose Open, then Open again. On Linux (64-bit Intel or AMD), use the <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.deb">.deb</a> on Debian and Ubuntu, or the <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage">AppImage</a> anywhere else.</dd></div>
+      <div class="row" data-rise><dt>Which browsers does it work with?</dt><dd>Chrome, Edge and Brave, and Chromium on macOS and Linux. The extension is a separate step; the <a href="extension.html">guide</a> takes two minutes.</dd></div>
       <div class="row" data-rise><dt>Can it get files from 1fichier or Rapidgator?</dt><dd>Yes, the free way: do the wait and the captcha in your browser as usual, and Spool takes the file over when it starts. Those sites' speed limits still apply.</dd></div>
       <div class="row" data-rise><dt>Can it save Netflix or Disney+?</dt><dd>No. Videos protected with DRM can't be saved, by Spool or by anything else that plays by the rules.</dd></div>
       <div class="row" data-rise><dt>What does Spool send anywhere?</dt><dd>Nothing about you. It talks to the sites you download from, and to GitHub to check for updates. The <a href="privacy.html">privacy policy</a> lists every connection it makes.</dd></div>

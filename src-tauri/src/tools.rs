@@ -1,11 +1,11 @@
 //! The outside tools Spool drives: yt-dlp (YouTube and 1000+ sites), ffmpeg (joining
 //! picture and sound, converting audio) and a small JavaScript runtime yt-dlp needs for YouTube.
-//! They live in %LOCALAPPDATA%\Spool\tools.
+//! They live in the tools folder inside the data folder (see util::data_dir).
 //!
 //! Nothing here downloads or updates on its own: the app checks, tells the person what it found,
 //! and only `setup()` / `update_ytdlp()` (called after they say yes) change anything.
 
-use crate::util::{data_dir, CREATE_NO_WINDOW};
+use crate::util::{data_dir, exe_name, NoWindow};
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
 use serde::Serialize;
@@ -14,10 +14,62 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const YTDLP_URL: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
 const YTDLP_LATEST_API: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
-const FFMPEG_URL: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
-const QJS_URL: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-windows-x86_64.exe";
+
+/// Where each tool comes from on this system, and how big the download is (for the question
+/// the app asks before setup).
+#[cfg(windows)]
+mod source {
+    pub const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+    pub const YTDLP_SIZE: &str = "about 23 MB";
+    /// One zip holding bin/ffmpeg.exe and bin/ffprobe.exe.
+    pub const FFMPEG: &[&str] = &["https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"];
+    pub const FFMPEG_SIZE: &str = "about 140 MB";
+    pub const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-windows-x86_64.exe";
+}
+
+#[cfg(target_os = "macos")]
+mod source {
+    /// A universal build (Apple silicon and Intel).
+    pub const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos";
+    pub const YTDLP_SIZE: &str = "about 37 MB";
+    /// yt-dlp's FFmpeg-Builds has no macOS version, so these are Martin Riedl's static macOS
+    /// builds: one zip for ffmpeg, one for ffprobe.
+    #[cfg(target_arch = "aarch64")]
+    pub const FFMPEG: &[&str] = &[
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip",
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffprobe.zip",
+    ];
+    #[cfg(not(target_arch = "aarch64"))]
+    pub const FFMPEG: &[&str] = &[
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip",
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffprobe.zip",
+    ];
+    pub const FFMPEG_SIZE: &str = "about 55 MB";
+    #[cfg(target_arch = "aarch64")]
+    pub const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-darwin-arm64";
+    #[cfg(not(target_arch = "aarch64"))]
+    pub const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-darwin-x86_64";
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod source {
+    #[cfg(target_arch = "aarch64")]
+    pub const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux_aarch64";
+    #[cfg(not(target_arch = "aarch64"))]
+    pub const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
+    pub const YTDLP_SIZE: &str = "about 41 MB";
+    /// One .tar.xz holding <folder>/bin/ffmpeg and <folder>/bin/ffprobe.
+    #[cfg(target_arch = "aarch64")]
+    pub const FFMPEG: &[&str] = &["https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz"];
+    #[cfg(not(target_arch = "aarch64"))]
+    pub const FFMPEG: &[&str] = &["https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz"];
+    pub const FFMPEG_SIZE: &str = "about 65 MB";
+    #[cfg(target_arch = "aarch64")]
+    pub const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-linux-aarch64";
+    #[cfg(not(target_arch = "aarch64"))]
+    pub const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-linux-x86_64";
+}
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,9 +99,21 @@ pub struct Tools {
     on_change: Mutex<Option<Box<dyn Fn(ToolsStatus) + Send + Sync>>>,
 }
 
-fn find_on_path(exe: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
+/// Finds a program (named without ".exe") on PATH. Apps started from the Dock or a desktop
+/// menu get a short PATH on macOS and Linux, so the usual Homebrew and per-user install folders
+/// are looked in too.
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let file = exe_name(name);
+    #[cfg_attr(windows, allow(unused_mut))]
+    let mut folders: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    #[cfg(unix)]
+    {
+        folders.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+        if let Some(home) = dirs::home_dir() {
+            folders.extend([".deno/bin", ".bun/bin", ".local/bin"].map(|d| home.join(d)));
+        }
+    }
+    folders.into_iter().map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
 /// "2026.11.23" < "2026.12.01" (yt-dlp versions are dates, sometimes with a fourth part).
@@ -92,7 +156,7 @@ impl Tools {
     }
 
     pub fn ytdlp(&self) -> PathBuf {
-        self.dir.join("yt-dlp.exe")
+        self.dir.join(exe_name("yt-dlp"))
     }
 
     pub fn ffmpeg_dir(&self) -> Option<PathBuf> {
@@ -104,19 +168,19 @@ impl Tools {
     }
 
     fn find_ffmpeg(&self) -> Option<PathBuf> {
-        if self.dir.join("ffmpeg.exe").is_file() {
+        if self.dir.join(exe_name("ffmpeg")).is_file() {
             Some(self.dir.clone())
         } else {
-            find_on_path("ffmpeg.exe").and_then(|p| p.parent().map(Path::to_path_buf))
+            find_on_path("ffmpeg").and_then(|p| p.parent().map(Path::to_path_buf))
         }
     }
 
     fn find_js(&self) -> Option<(String, PathBuf)> {
         ["deno", "node", "bun"]
             .iter()
-            .find_map(|n| find_on_path(&format!("{n}.exe")).map(|p| (n.to_string(), p)))
+            .find_map(|n| find_on_path(n).map(|p| (n.to_string(), p)))
             .or_else(|| {
-                let q = self.dir.join("qjs.exe");
+                let q = self.dir.join(exe_name("qjs"));
                 q.is_file().then(|| ("quickjs".to_string(), q))
             })
     }
@@ -131,10 +195,10 @@ impl Tools {
         let version = if has_ytdlp { self.ytdlp_version().await.unwrap_or_default() } else { String::new() };
         let mut missing = vec![];
         if !has_ytdlp {
-            missing.push("yt-dlp (about 23 MB)".to_string());
+            missing.push(format!("yt-dlp ({})", source::YTDLP_SIZE));
         }
         if ff.is_none() {
-            missing.push("ffmpeg (about 140 MB)".to_string());
+            missing.push(format!("ffmpeg ({})", source::FFMPEG_SIZE));
         }
         if js.is_none() {
             missing.push("a small JavaScript runtime for YouTube (about 2 MB)".to_string());
@@ -167,19 +231,27 @@ impl Tools {
     async fn setup_inner(&self) -> Result<()> {
         self.set(|s| s.busy = true);
         if !self.ytdlp().is_file() {
-            self.fetch(YTDLP_URL, &self.ytdlp(), "yt-dlp").await?;
+            self.fetch(source::YTDLP, &self.ytdlp(), "yt-dlp").await?;
         }
         if self.find_ffmpeg().is_none() {
-            let zip_path = self.dir.join("ffmpeg.zip");
-            self.fetch(FFMPEG_URL, &zip_path, "ffmpeg").await?;
+            let mut archives = Vec::new();
+            for (i, url) in source::FFMPEG.iter().enumerate() {
+                let ext = if url.ends_with(".tar.xz") { "tar.xz" } else { "zip" };
+                let path = self.dir.join(format!("ffmpeg-{i}.{ext}"));
+                self.fetch(url, &path, "ffmpeg").await?;
+                archives.push(path);
+            }
             self.set(|s| s.message = "Unpacking ffmpeg…".into());
-            let (dir, zp) = (self.dir.clone(), zip_path.clone());
-            tokio::task::spawn_blocking(move || extract_ffmpeg(&zp, &dir)).await??;
-            let _ = std::fs::remove_file(&zip_path);
+            let (dir, list) = (self.dir.clone(), archives.clone());
+            let unpacked = tokio::task::spawn_blocking(move || extract_ffmpeg(&list, &dir)).await?;
+            for a in &archives {
+                let _ = std::fs::remove_file(a);
+            }
+            unpacked?;
         }
         if self.find_js().is_none() {
             // YouTube still works without it, with fewer qualities, so a failure here is not fatal.
-            let _ = self.fetch(QJS_URL, &self.dir.join("qjs.exe"), "JavaScript runtime").await;
+            let _ = self.fetch(source::QJS, &self.dir.join(exe_name("qjs")), "JavaScript runtime").await;
         }
         Ok(())
     }
@@ -224,7 +296,7 @@ impl Tools {
     pub async fn ytdlp_version(&self) -> Option<String> {
         let out = tokio::process::Command::new(self.ytdlp())
             .arg("--version")
-            .creation_flags(CREATE_NO_WINDOW)
+            .no_window()
             .output()
             .await
             .ok()?;
@@ -240,7 +312,7 @@ impl Tools {
         });
         let out = tokio::process::Command::new(self.ytdlp())
             .arg("-U")
-            .creation_flags(CREATE_NO_WINDOW)
+            .no_window()
             .output()
             .await
             .context("yt-dlp did not start")?;
@@ -283,25 +355,93 @@ impl Tools {
         }
         drop(file);
         std::fs::rename(&tmp, dest)?;
+        set_executable(dest);
         Ok(())
     }
 }
 
-fn extract_ffmpeg(zip_path: &Path, dir: &Path) -> Result<()> {
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
-    let mut found = 0;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i)?;
-        let name = entry.name().replace('\\', "/");
-        let file = name.rsplit('/').next().unwrap_or("").to_string();
-        if name.contains("/bin/") && (file == "ffmpeg.exe" || file == "ffprobe.exe") {
-            let mut out = std::fs::File::create(dir.join(&file))?;
-            std::io::copy(&mut entry, &mut out)?;
-            found += 1;
+/// Programs downloaded on macOS and Linux need the "may run" permission.
+fn set_executable(_path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Takes ffmpeg and ffprobe out of the downloaded archives (zip, or .tar.xz on Linux) and puts
+/// them in the tools folder.
+fn extract_ffmpeg(archives: &[PathBuf], dir: &Path) -> Result<()> {
+    let wanted = [exe_name("ffmpeg"), exe_name("ffprobe")];
+    for archive in archives {
+        if archive.to_string_lossy().ends_with(".tar.xz") {
+            untar(archive, dir, &wanted)?;
+        } else {
+            unzip(archive, dir, &wanted)?;
         }
     }
-    if found < 2 {
+    if !wanted.iter().all(|w| dir.join(w).is_file()) {
         bail!("ffmpeg archive did not contain the programs");
     }
     Ok(())
+}
+
+fn unzip(zip_path: &Path, dir: &Path, wanted: &[String]) -> Result<()> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(zip_path)?)?;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i)?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry.name().replace('\\', "/");
+        let file = name.rsplit('/').next().unwrap_or("").to_string();
+        if wanted.contains(&file) {
+            let mut out = std::fs::File::create(dir.join(&file))?;
+            std::io::copy(&mut entry, &mut out)?;
+            drop(out);
+            set_executable(&dir.join(&file));
+        }
+    }
+    Ok(())
+}
+
+/// The Linux builds come as .tar.xz; the system's own tar unpacks them (every desktop Linux has
+/// tar and xz).
+#[cfg(all(unix, not(target_os = "macos")))]
+fn untar(archive: &Path, dir: &Path, wanted: &[String]) -> Result<()> {
+    let tmp = dir.join("ffmpeg-unpack");
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    let patterns: Vec<String> = wanted.iter().map(|w| format!("*/bin/{w}")).collect();
+    let status = std::process::Command::new("tar")
+        .arg("-xJf")
+        .arg(archive)
+        .arg("-C")
+        .arg(&tmp)
+        .arg("--wildcards")
+        .args(&patterns)
+        .status()
+        .context("tar did not start")?;
+    let result = (|| {
+        if !status.success() {
+            bail!("tar could not unpack ffmpeg ({status})");
+        }
+        for top in std::fs::read_dir(&tmp)?.flatten() {
+            for w in wanted {
+                let from = top.path().join("bin").join(w);
+                if from.is_file() {
+                    std::fs::copy(&from, dir.join(w))?;
+                    set_executable(&dir.join(w));
+                }
+            }
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    result
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+fn untar(_archive: &Path, _dir: &Path, _wanted: &[String]) -> Result<()> {
+    bail!("unexpected .tar.xz ffmpeg archive")
 }

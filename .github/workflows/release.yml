@@ -1,6 +1,10 @@
 # Builds Spool when a version tag is pushed (git tag v1.0.1 && git push origin v1.0.1) and puts
-# the installer and both extension packages on a draft GitHub release. Check it, then press
-# Publish on the release page; the website's download button always points at the latest one.
+# the Windows installer, the macOS disk image, the Linux AppImage and .deb, and both extension
+# packages on ONE draft GitHub release. Check it, then press Publish on the release page; the
+# website's download buttons always point at the latest one.
+#
+# Run it by hand (Actions > Release > Run workflow) with a test tag such as v1.0.1-test to get a
+# separate test draft: the tag only names the draft, nothing is tagged until a draft is published.
 name: Release
 
 on:
@@ -9,17 +13,29 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag to build, like v1.0.0'
+        description: 'Tag to build, like v1.0.0 (or v1.0.0-test for a separate test draft)'
         required: true
 
 permissions:
   contents: write
 
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
 jobs:
-  windows:
-    runs-on: windows-latest
-    env:
-      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+          - name: macos
+            os: macos-latest
+          - name: linux
+            os: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -29,10 +45,19 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # macOS: one universal build for Apple silicon and Intel Macs
+          targets: ${{ matrix.name == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
+      - name: Linux libraries (WebKitGTK, tray)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
 
       - name: Install
         run: npm ci
@@ -44,6 +69,7 @@ jobs:
       # upstream with identical files (compared file by file on 2026-12-01). Fetch it here, check it
       # against the new zip's checksum, and put it where Tauri looks, so Tauri skips its own download.
       - name: NSIS for the installer
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $zip = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
@@ -56,35 +82,95 @@ jobs:
           Move-Item (Join-Path $env:RUNNER_TEMP 'nsis/nsis-3.13') (Join-Path $tauri 'NSIS-3.13')
 
       - name: Build the app and installer
+        if: runner.os != 'macOS'
         run: npx tauri build
+
+      - name: Build the app and disk image
+        if: runner.os == 'macOS'
+        run: npx tauri build --target universal-apple-darwin
+
+      - name: Collect this system's files
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          # exactly the files to publish go in release/publish (nothing else is attached)
+          $pub = New-Item -ItemType Directory -Force release/publish
+          # each file under its versioned name, plus a fixed name so "latest/download/<name>" always works
+          function Publish($from, $versioned, $fixed) {
+            if (-not (Test-Path $from)) { throw "missing build output: $from" }
+            Copy-Item $from "$pub/$versioned"
+            Copy-Item $from "$pub/$fixed"
+          }
+          switch ('${{ matrix.name }}') {
+            'windows' {
+              Publish "src-tauri/target/release/bundle/nsis/Spool_${v}_x64-setup.exe" "Spool_${v}_x64-setup.exe" 'Spool-setup.exe'
+            }
+            'macos' {
+              Publish "src-tauri/target/universal-apple-darwin/release/bundle/dmg/Spool_${v}_universal.dmg" "Spool_${v}_universal.dmg" 'Spool.dmg'
+            }
+            'linux' {
+              Publish "src-tauri/target/release/bundle/appimage/Spool_${v}_amd64.AppImage" "Spool_${v}_amd64.AppImage" 'Spool.AppImage'
+              Publish "src-tauri/target/release/bundle/deb/Spool_${v}_amd64.deb" "Spool_${v}_amd64.deb" 'Spool.deb'
+            }
+          }
+          Get-ChildItem $pub | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: release/publish/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
 
       - name: Package the extension
         run: node scripts/package-extension.mjs
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release/publish
+          merge-multiple: true
+
       - name: Collect the release files
         shell: pwsh
         run: |
-          $v = "${{ env.TAG }}".TrimStart('v')
-          # exactly the files to publish go in release/publish (nothing else in release/ is attached)
-          $pub = New-Item -ItemType Directory -Force release/publish
-          $setup = "src-tauri/target/release/bundle/nsis/Spool_${v}_x64-setup.exe"
-          Copy-Item $setup "$pub/Spool_${v}_x64-setup.exe"
-          # fixed names too, so "latest/download/Spool-setup.exe" and "spool-extension.zip" always work
-          Copy-Item $setup "$pub/Spool-setup.exe"
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $pub = 'release/publish'
+          # the GitHub download and the store package; never a *-with-key.zip
           Copy-Item "release/spool-extension-${v}.zip" "$pub/spool-extension-${v}.zip"
           Copy-Item "release/spool-extension-${v}.zip" "$pub/spool-extension.zip"
           Copy-Item "release/spool-extension-${v}-store.zip" "$pub/spool-extension-${v}-store.zip"
+          if (Get-ChildItem $pub -Filter '*with-key*') { throw 'a package with the signing key must never be published' }
+          Get-ChildItem $pub | Format-Table Name, Length
           # this version's notes, from its section of CHANGELOG.md
           $log = Get-Content CHANGELOG.md -Raw
           $pattern = '(?ms)^## ' + [regex]::Escape($v) + '\s*$(.*?)(?=^## |\z)'
           $m = [regex]::Match($log, $pattern)
           $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Spool $v" }
-          $notes += "`n`n**Install:** run ``Spool-setup.exe``, then add the browser extension: unzip ``spool-extension.zip`` and drag the folder onto edge://extensions or chrome://extensions with Developer mode on. Full guide: https://ficcc.github.io/spool/extension.html"
+          $notes += "`n`n**Install**"
+          $notes += "`n- **Windows:** run ``Spool-setup.exe``."
+          $notes += "`n- **macOS** (Apple silicon and Intel): open ``Spool.dmg`` and drag Spool to Applications. The app is not signed by Apple, so the first time, right-click Spool in Applications and choose **Open**, then **Open** again."
+          $notes += "`n- **Linux** (x86-64): ``Spool.deb`` for Debian and Ubuntu (``sudo apt install ./Spool.deb``), or ``Spool.AppImage`` for other distributions (make it executable, then run it)."
+          $notes += "`n`nThen add the browser extension: unzip ``spool-extension.zip`` and drag the folder onto edge://extensions or chrome://extensions with Developer mode on. Full guide: https://ficcc.github.io/spool/extension.html"
           Set-Content release/notes.md $notes
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
           name: Spool ${{ env.TAG }}
           body_path: release/notes.md
           draft: true

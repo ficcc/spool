@@ -1,6 +1,7 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Icon, Mark, type IconName } from './icons';
+import { isMac } from './platform';
 
 export function TbButton({ icon, label, onClick, on, kind }: { icon: IconName; label: string; onClick: () => void; on?: boolean; kind?: 'close' }) {
   return (
@@ -26,12 +27,13 @@ export function usePinned() {
 }
 
 /**
- * Spool's own title bar (the windows have no Windows frame). The empty parts drag the
- * window; double-clicking them maximises it, as on any Windows title bar.
+ * Spool's own title bar (on Windows and Linux the windows have no system frame). The empty
+ * parts drag the window; double-clicking them maximises it, as on any Windows title bar.
+ * On macOS the system's traffic-light buttons sit at its left end instead of Spool's own.
  */
 export function TitleBar({ lead, middle, actions, controls }: { lead: ReactNode; middle?: ReactNode; actions?: ReactNode; controls: ReactNode }) {
   return (
-    <div className="tb" data-tauri-drag-region>
+    <div className={isMac ? 'tb mac' : 'tb'} data-tauri-drag-region>
       <div className="tb-lead" data-tauri-drag-region>
         <Mark size={18} />
         {lead}
@@ -44,8 +46,13 @@ export function TitleBar({ lead, middle, actions, controls }: { lead: ReactNode;
   );
 }
 
-/** Minimise, maximise/restore and close for the main window. */
+/** Minimise, maximise/restore and close for the main window (macOS has its own). */
 export function MainControls() {
+  if (isMac) return null;
+  return <WindowsControls />;
+}
+
+function WindowsControls() {
   const win = useMemo(() => getCurrentWindow(), []);
   const [maxed, setMaxed] = useState(false);
   useEffect(() => {

@@ -4,6 +4,7 @@ import { api, bytes, clock, displayName, duration, extOf, host, isRunning, on, s
 import { Check, Lanes } from './parts';
 import { FileTile, Icon } from './icons';
 import { TbButton, TitleBar, usePinned } from './TitleBar';
+import { isMac, startAtLogin } from './platform';
 
 function Picture({ job, className }: { job: Job; className: string }) {
   const [broken, setBroken] = useState(false);
@@ -123,11 +124,13 @@ export function DownloadWindow({ id }: { id: string }) {
         controls={
           <>
             {waiting ? (
-              <TbButton icon="minus" label="Minimise" onClick={() => void win.minimize()} />
+              !isMac && <TbButton icon="minus" label="Minimise" onClick={() => void win.minimize()} />
             ) : (
               <TbButton icon="tray" label="Hide to the tray (the download keeps going)" onClick={() => void win.hide()} />
             )}
-            <TbButton icon="close" kind="close" label={waiting ? 'Close (cancels this download)' : live ? 'Close (the download keeps going)' : 'Close'} onClick={() => void win.close()} />
+            {!isMac && (
+              <TbButton icon="close" kind="close" label={waiting ? 'Close (cancels this download)' : live ? 'Close (the download keeps going)' : 'Close'} onClick={() => void win.close()} />
+            )}
           </>
         }
       />
@@ -347,7 +350,7 @@ export function DownloadWindow({ id }: { id: string }) {
               <input type="datetime-local" aria-label="Start time" value={when} onChange={(e) => setWhen(e.target.value)} />
             </div>
             <div className="phase num">
-              Starts {clock(new Date(when).getTime())}. Spool needs to be running then (it can start with Windows, in Settings).
+              Starts {clock(new Date(when).getTime())}. Spool needs to be running then (it can start {startAtLogin}, in Settings).
             </div>
           </div>
         )}
@@ -461,7 +464,7 @@ export function DownloadWindow({ id }: { id: string }) {
           <div style={{ font: '600 18px/24px var(--font-display)' }} className="num">
             Starts {clock(job.startAt || 0)}
           </div>
-          <div className="phase">Spool starts it then, as long as it's running (it can start with Windows, in Settings).</div>
+          <div className="phase">Spool starts it then, as long as it's running (it can start {startAtLogin}, in Settings).</div>
         </div>
       ) : (
         <>

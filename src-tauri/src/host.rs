@@ -1,6 +1,7 @@
-//! Native-messaging host mode. Chrome/Edge run `Spool.exe chrome-extension://<id>/`
+//! Native-messaging host mode. Chrome/Edge run `Spool chrome-extension://<id>/`
 //! with stdin/stdout connected to the extension (4-byte length + JSON). This small process
-//! relays messages between the extension and the running app's named pipe.
+//! relays messages between the extension and the running app's named pipe (Windows) or
+//! Unix domain socket (macOS, Linux).
 //!
 //! It does not start the app just because the browser opened: the app is started (in the
 //! background) only when the extension actually hands over a download or asks to open it.
@@ -8,15 +9,24 @@
 
 use crate::ext::pipe_name;
 use serde_json::{json, Value};
-use std::os::windows::process::CommandExt;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, WriteHalf};
-use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
-const DETACHED_PROCESS: u32 = 0x0000_0008;
-const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+#[cfg(windows)]
+type Conn = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type Conn = tokio::net::UnixStream;
+
+#[cfg(windows)]
+async fn connect(name: &str) -> Option<Conn> {
+    tokio::net::windows::named_pipe::ClientOptions::new().open(name).ok()
+}
+
+#[cfg(unix)]
+async fn connect(name: &str) -> Option<Conn> {
+    tokio::net::UnixStream::connect(name).await.ok()
+}
 
 pub fn run() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
@@ -57,7 +67,7 @@ async fn relay() {
     });
 
     let name = pipe_name();
-    let mut pipe: Option<WriteHalf<NamedPipeClient>> = None;
+    let mut pipe: Option<WriteHalf<Conn>> = None;
     let mut queue: Vec<String> = Vec::new();
     let mut launched: Option<Instant> = None;
     let (gone_tx, mut gone) = unbounded_channel::<()>();
@@ -90,7 +100,7 @@ async fn relay() {
                 }
             }
             _ = tick.tick(), if pipe.is_none() => {
-                if let Ok(client) = ClientOptions::new().open(&name) {
+                if let Some(client) = connect(&name).await {
                     let (reader, mut writer) = tokio::io::split(client);
                     let mut first = vec![json!({ "type": "hello" }).to_string()];
                     first.append(&mut queue);
@@ -117,7 +127,7 @@ async fn relay() {
 }
 
 fn spawn_reader(
-    reader: tokio::io::ReadHalf<NamedPipeClient>,
+    reader: tokio::io::ReadHalf<Conn>,
     to_browser: UnboundedSender<String>,
     gone: UnboundedSender<()>,
 ) {
@@ -132,8 +142,13 @@ fn spawn_reader(
     });
 }
 
+#[cfg(windows)]
 fn launch_app() {
+    use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
     let Ok(exe) = std::env::current_exe() else { return };
     // Start the app outside the browser's process group so it keeps running on its own, and
     // without the browser's message pipes (those belong to this relay only).
@@ -151,4 +166,22 @@ fn launch_app() {
     if !spawn(base | CREATE_BREAKAWAY_FROM_JOB) {
         spawn(base);
     }
+}
+
+#[cfg(unix)]
+fn launch_app() {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+    let Ok(exe) = crate::util::self_exe() else { return };
+    // In its own session, so the browser ending this relay never ends the app, and without the
+    // browser's message pipes (those belong to this relay only).
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--background").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let _ = cmd.spawn();
 }
