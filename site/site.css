@@ -63,6 +63,7 @@ p { margin: 0; }
 .hero .act { grid-column: 8 / span 5; justify-self: end; display: grid; gap: 12px; justify-items: end; }
 .hero .meta { color: var(--faint); font-size: var(--s-small); }
 .hero .act .alt { color: var(--muted); }
+.hero .meta a { color: var(--muted); }
 
 /* ---- the app itself, opening under the hero ---- */
 .shot-band { padding: 0 var(--margin); }

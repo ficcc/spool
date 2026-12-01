@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Privacy policy · Spool</title>
-  <meta name="description" content="What Spool for Windows and the Spool browser extension read, keep and send. In short: nothing about you leaves your computer." />
+  <meta name="description" content="What the Spool app and the Spool browser extension read, keep and send. In short: nothing about you leaves your computer." />
   <link rel="icon" href="img/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="site.css" />
   <script>document.documentElement.classList.remove('no-js');</script>
@@ -26,31 +26,32 @@
     </header>
 
     <div class="body">
-      <p><strong>In effect from 1 December 2026.</strong> This covers Spool for Windows, the Spool browser extension for Chrome, Edge and Brave, and this website.</p>
+      <p><strong>In effect from 1 December 2026.</strong> This covers the Spool app for Windows, macOS and Linux, the Spool browser extension for Chrome, Edge and Brave, and this website.</p>
 
       <h2>The short version</h2>
       <ul>
         <li>Spool doesn't collect, sell or share anything about you. There is no Spool server for it to go to.</li>
         <li>The extension talks only to the Spool app on the same computer.</li>
         <li>Your login for a site is used for that one download, then dropped. It is never saved.</li>
-        <li>Spool connects to the internet only to download what you ask for, and to GitHub to check for and fetch its video tools, which it asks you about first.</li>
+        <li>Spool connects to the internet only to download what you ask for, and to fetch its video tools (from GitHub, and on a Mac ffmpeg from ffmpeg.martin-riedl.de), which it asks you about first.</li>
       </ul>
 
-      <h2>Spool for Windows</h2>
+      <h2>The Spool app</h2>
       <h3>What it keeps on your computer</h3>
-      <p>In <code>%LOCALAPPDATA%\com.streampulse.app</code> (the folder name dates from Spool's earlier name):</p>
+      <p>In <code>%LOCALAPPDATA%\com.streampulse.app</code> on Windows, <code>~/Library/Application Support/com.streampulse.app</code> on macOS and <code>~/.local/share/com.streampulse.app</code> on Linux (the folder name dates from Spool's earlier name):</p>
       <ul>
         <li><strong>Your downloads list:</strong> each download's name, link, the page it came from, the folder, its size and progress, and for a paused download which parts are done. This is what lets a download carry on after a restart.</li>
         <li><strong>Your settings.</strong></li>
         <li><strong>The video tools</strong> you agreed to install: yt-dlp, ffmpeg and a small JavaScript runtime.</li>
       </ul>
-      <p>Remove a download from the list and its entry is gone. Uninstalling Spool from Windows Settings removes the app; tick the option to delete its data as well, or delete that folder yourself. Your downloaded files are never touched.</p>
+      <p>Remove a download from the list and its entry is gone. On Windows, uninstalling Spool from Settings removes the app; tick the option to delete its data as well, or delete that folder yourself. On macOS and Linux, delete that folder yourself after removing the app. Your downloaded files are never touched.</p>
 
       <h3>Where it connects</h3>
       <ul>
         <li><strong>The sites you download from.</strong> Spool sends them the same requests your browser would for that file or video. When a download came from your browser, it carries the browser's identity (its User-Agent), the page you were on (as the Referer) and your cookies for that site, so files you're allowed to open download too.</li>
         <li><strong>GitHub (api.github.com), once each time Spool opens,</strong> to read the version number of the newest yt-dlp. You can switch this off in Settings. Nothing about you is sent, beyond what any web request carries, such as your IP address.</li>
-        <li><strong>GitHub (github.com), only when you say yes,</strong> to download or update yt-dlp, ffmpeg (from yt-dlp's FFmpeg builds) and QuickJS.</li>
+        <li><strong>GitHub (github.com), only when you say yes,</strong> to download or update yt-dlp, ffmpeg (from yt-dlp's FFmpeg builds, on Windows and Linux) and QuickJS.</li>
+        <li><strong>ffmpeg.martin-riedl.de, on a Mac, only when you say yes,</strong> to download ffmpeg, since yt-dlp's FFmpeg builds have no macOS version.</li>
         <li><strong>yt-dlp</strong>, when it saves a video, connects to that video's site, as a browser would.</li>
       </ul>
 
@@ -65,7 +66,7 @@
         <li><strong>Your cookies for a site</strong>, only at the moment you download something from it, and only to pass them to Spool for that download.</li>
       </ul>
       <h3>Where it goes</h3>
-      <p>Only to the Spool app on the same computer, through the browser's native messaging, which can't reach other computers. The extension has no server and sends nothing over the internet itself. If Spool for Windows isn't installed, the extension saves plain videos through your browser's own downloads instead.</p>
+      <p>Only to the Spool app on the same computer, through the browser's native messaging, which can't reach other computers. The extension has no server and sends nothing over the internet itself. If the Spool app isn't installed, the extension saves plain videos through your browser's own downloads instead.</p>
       <h3>What it keeps</h3>
       <ul>
         <li>The list of videos found on your open tabs and your recent downloads, in the browser's session storage, which empties when you close the browser.</li>
