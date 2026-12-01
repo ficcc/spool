@@ -25,7 +25,46 @@ if (lanes.length) {
   }
 }
 
-// ---- the reel: a silent cut from the film, served from this site; it plays only while it's on screen,
+// ---- downloads: the big button is for the computer you're on; the other systems sit beside it ----
+{
+  const REL = 'https://github.com/ficcc/spool/releases/latest/download/';
+  const OS = {
+    windows: { label: 'Download for Windows', short: 'Windows', file: 'Spool-setup.exe', note: 'Windows 10 and 11 · about 10 MB · free and open source' },
+    mac: { label: 'Download for macOS', short: 'macOS', file: 'Spool.dmg', note: 'macOS 10.15 or later, Apple silicon or Intel · about 17 MB · free and open source' },
+    linux: { label: 'Download for Linux', short: 'Linux .deb', file: 'Spool.deb', note: 'For Debian and Ubuntu · about 15 MB · free and open source' },
+    appimage: { label: 'Download the AppImage', short: 'Linux AppImage', file: 'Spool.AppImage', note: 'Any 64-bit Linux · about 92 MB · free and open source' },
+  };
+  const ua = navigator.userAgent;
+  const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  const mine =
+    /iPhone|iPad|Android/i.test(ua) ? 'windows'
+    : /Mac/i.test(plat) ? 'mac'
+    : /Linux|X11|CrOS/i.test(plat) || /Linux/i.test(ua) ? 'linux'
+    : 'windows';
+  if (mine !== 'windows') {
+    document.querySelectorAll('[data-dl]').forEach((a) => {
+      a.href = REL + OS[mine].file;
+      a.querySelector('[data-dl-label]').textContent = OS[mine].label;
+    });
+    document.querySelectorAll('[data-dl-note]').forEach((n) => (n.textContent = OS[mine].note));
+    document.querySelectorAll('[data-dl-others]').forEach((box) => {
+      box.replaceChildren(
+        ...Object.keys(OS)
+          .filter((k) => k !== mine)
+          .map((k) => {
+            const a = document.createElement('a');
+            a.className = 'btn';
+            a.dataset.os = k;
+            a.href = REL + OS[k].file;
+            a.textContent = OS[k].short;
+            return a;
+          }),
+      );
+    });
+  }
+}
+
+// ---- the reel:a silent cut from the film, served from this site; it plays only while it's on screen,
 //      and not at all for people who ask for less motion ----
 document.querySelectorAll('.reel-loop').forEach((v) => {
   if (reduce) {

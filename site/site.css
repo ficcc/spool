@@ -64,6 +64,9 @@ p { margin: 0; }
 .hero .meta { color: var(--faint); font-size: var(--s-small); }
 .hero .act .alt { color: var(--muted); }
 .hero .meta a { color: var(--muted); }
+/* the other systems: real buttons, quieter than the one for this computer */
+.hero .others { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.hero .others .btn { height: 44px; padding: 0 18px; font-size: 15px; }
 
 /* ---- the app itself, opening under the hero ---- */
 .shot-band { padding: 0 var(--margin); }
@@ -240,6 +243,7 @@ section { padding-top: clamp(120px, 14vw, 200px); }
   .hero .foot, .pair, .faq .row, .footer .top, .doc { grid-template-columns: minmax(0, 1fr); }
   .hero .lede, .hero .act, .pair .say, .pair .show, .faq dt, .faq .row > h2, .faq dd, .footer .invite, .footer .links, .doc > header, .doc .body, .doc .aside { grid-column: 1 / -1; }
   .hero .act { justify-self: start; justify-items: start; }
+  .hero .others { justify-content: flex-start; }
   .pair .say { position: static; }
   .doc .aside { padding-top: 48px; order: 3; }
   .field { min-height: 0; row-gap: 96px; padding-top: 48px; padding-bottom: 48px; }

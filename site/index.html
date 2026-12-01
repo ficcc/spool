@@ -34,12 +34,16 @@
     <div class="foot wrap">
       <p class="lede">A free download manager for Windows, macOS and Linux. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
       <div class="act">
-        <a class="btn primary" href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe">
+        <a class="btn primary" data-dl href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5 6.5l3 3 3-3M2.5 10.5v1.5a1.5 1.5 0 001.5 1.5h8a1.5 1.5 0 001.5-1.5v-1.5"/></svg>
-          Download for Windows
+          <span data-dl-label>Download for Windows</span>
         </a>
-        <span class="meta">Windows 10 and 11 · about 10 MB · free and open source</span>
-        <span class="meta">Also for <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.dmg">macOS</a> and Linux (<a href="https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage">AppImage</a> · <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.deb">.deb</a>)</span>
+        <span class="meta" data-dl-note>Windows 10 and 11 · about 10 MB · free and open source</span>
+        <div class="others" data-dl-others>
+          <a class="btn" data-os="mac" href="https://github.com/ficcc/spool/releases/latest/download/Spool.dmg">macOS</a>
+          <a class="btn" data-os="linux" href="https://github.com/ficcc/spool/releases/latest/download/Spool.deb">Linux .deb</a>
+          <a class="btn" data-os="appimage" href="https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage">Linux AppImage</a>
+        </div>
         <a class="alt" href="extension.html">Then add the browser extension</a>
       </div>
     </div>
@@ -107,6 +111,7 @@
       <div class="show">
         <figure data-rise><img src="img/confirm-window.png" width="480" height="720" loading="lazy" alt="The window before a download starts: file name, type and size, folder, link, eight connections, and Schedule or Start download." /><figcaption>Before: you decide.</figcaption></figure>
         <figure data-rise><img src="img/download-window.png" width="480" height="720" loading="lazy" alt="The same window while paused at 64%, with eight connection bars stopped at different points." /><figcaption>After: every connection, live.</figcaption></figure>
+        <figure class="wide" data-rise><img src="img/main-window.png" width="1320" height="820" loading="lazy" alt="Spool's main window: a list of downloads, with a paused 5.7 GB Ubuntu disc image selected and its eight connections stopped between 57% and 70%." /><figcaption>And every download in one list, the paused one open on the right.</figcaption></figure>
         <figure class="wide" data-rise><img src="img/player-bar.png" width="960" height="540" loading="lazy" alt="Spool's small bar at the top right of a paused film, with Download, Audio and the number of videos found on the page." /><figcaption>On any page with a video, a small bar offers Download and Audio. Frame from Big Buck Bunny, © Blender Foundation, <a href="https://commons.wikimedia.org/w/index.php?curid=3748497">CC BY 3.0</a>, cropped.</figcaption></figure>
       </div>
     </div>
@@ -127,7 +132,7 @@
     <h2 class="q" id="choice-h">Which half<span class="sr"> first?</span></h2>
     <div class="mid">
       <div class="two">
-        <a class="btn dark" href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe">Download for Windows</a>
+        <a class="btn dark" data-dl href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe"><span data-dl-label>Download for Windows</span></a>
         <span>or</span>
         <a class="btn light" href="extension.html">Add the extension</a>
       </div>
