@@ -6,6 +6,17 @@
   <title>Privacy policy · Spool</title>
   <meta name="description" content="What the Spool app and the Spool browser extension read, keep and send. In short: nothing about you leaves your computer." />
   <link rel="icon" href="img/icon.svg" type="image/svg+xml" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Spool" />
+  <meta property="og:title" content="Spool privacy policy" />
+  <meta property="og:description" content="No servers, no accounts, no analytics. What Spool reads stays on your computer." />
+  <meta property="og:url" content="https://ficcc.github.io/spool/privacy.html" />
+  <meta property="og:image" content="https://ficcc.github.io/spool/img/social-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Spool: your browser's downloads, eight connections at once." />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:image" content="https://ficcc.github.io/spool/img/social-card.png" />
   <link rel="stylesheet" href="site.css" />
   <script>document.documentElement.classList.remove('no-js');</script>
 </head>
@@ -18,16 +29,13 @@
     <a class="hide-s" href="privacy.html" aria-current="page">Privacy</a>
     <a href="https://github.com/ficcc/spool">GitHub</a>
   </nav>
-
   <main class="doc">
     <header>
       <h1>Privacy policy.</h1>
-      <p>Spool has no servers, no accounts and no analytics. What it reads stays on your computer, and the only places it connects to are the sites you download from and GitHub.</p>
+      <p>Spool has no servers, no accounts and no analytics. What it reads stays on your computer, and the only places it connects to are the sites you download from, GitHub, and on a Mac the site its ffmpeg comes from.</p>
     </header>
-
     <div class="body">
       <p><strong>In effect from 1 December 2026.</strong> This covers the Spool app for Windows, macOS and Linux, the Spool browser extension for Chrome, Edge and Brave, and this website.</p>
-
       <h2>The short version</h2>
       <ul>
         <li>Spool doesn't collect, sell or share anything about you. There is no Spool server for it to go to.</li>
@@ -35,7 +43,6 @@
         <li>Your login for a site is used for that one download, then dropped. It is never saved.</li>
         <li>Spool connects to the internet only to download what you ask for, and to fetch its video tools (from GitHub, and on a Mac ffmpeg from ffmpeg.martin-riedl.de), which it asks you about first.</li>
       </ul>
-
       <h2>The Spool app</h2>
       <h3>What it keeps on your computer</h3>
       <p>In <code>%LOCALAPPDATA%\com.streampulse.app</code> on Windows, <code>~/Library/Application Support/com.streampulse.app</code> on macOS and <code>~/.local/share/com.streampulse.app</code> on Linux (the folder name dates from Spool's earlier name):</p>
@@ -45,7 +52,6 @@
         <li><strong>The video tools</strong> you agreed to install: yt-dlp, ffmpeg and a small JavaScript runtime.</li>
       </ul>
       <p>Remove a download from the list and its entry is gone. On Windows, uninstalling Spool from Settings removes the app; tick the option to delete its data as well, or delete that folder yourself. On macOS and Linux, delete that folder yourself after removing the app. Your downloaded files are never touched.</p>
-
       <h3>Where it connects</h3>
       <ul>
         <li><strong>The sites you download from.</strong> Spool sends them the same requests your browser would for that file or video. When a download came from your browser, it carries the browser's identity (its User-Agent), the page you were on (as the Referer) and your cookies for that site, so files you're allowed to open download too.</li>
@@ -54,10 +60,8 @@
         <li><strong>ffmpeg.martin-riedl.de, on a Mac, only when you say yes,</strong> to download ffmpeg, since yt-dlp's FFmpeg builds have no macOS version.</li>
         <li><strong>yt-dlp</strong>, when it saves a video, connects to that video's site, as a browser would.</li>
       </ul>
-
       <h3>Your logins</h3>
       <p>Spool receives a site's cookies only together with a download from that site, from the extension, and only for that site. It holds them in memory for that download. When yt-dlp needs them, they are written to a temporary file in Spool's data folder, which is deleted as soon as that download stops or finishes. They are never written to the downloads list, never logged, and never sent anywhere except to the site they belong to.</p>
-
       <h2>The browser extension</h2>
       <h3>What it reads</h3>
       <ul>
@@ -73,20 +77,15 @@
         <li>Your choices: whether the player button shows, whether downloads are caught, and the sites where the browser keeps its downloads.</li>
       </ul>
       <p>The extension's use of this information is limited to the purpose above: finding and downloading what you ask for. It is not sold, not used for advertising, not used to decide creditworthiness or for lending, and not shared with anyone.</p>
-
       <h2>This website</h2>
       <p>This site uses no cookies and no analytics. It is hosted on GitHub Pages, and GitHub may keep standard server logs of visits; see <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>. The Releases page asks GitHub's public API for the list of releases, straight from your browser.</p>
-
       <h2>Children</h2>
       <p>Spool doesn't knowingly collect anything from anyone, children included.</p>
-
       <h2>Changes</h2>
       <p>If this policy changes, the new version is posted here with its date, and every earlier version stays in the project's history on GitHub.</p>
-
       <h2>Questions</h2>
       <p>Ask on <a href="https://github.com/ficcc/spool/issues">GitHub Issues</a>. For something you'd rather not post in public, say so in a short issue and you'll be given a private way to reach the maintainer.</p>
     </div>
-
     <aside class="aside">
       <div class="card">
         <b>Every connection Spool makes</b>
@@ -96,7 +95,6 @@
       </div>
     </aside>
   </main>
-
   <footer class="doc-foot">
     <span>MIT licence · © 2026 ficcc</span>
     <nav aria-label="More"><a href="./">Home</a><a href="extension.html">Extension guide</a><a href="releases.html">Releases</a><a href="https://github.com/ficcc/spool/issues">Report a problem</a></nav>
