@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Spool</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="p-head">
+      <svg width="22" height="22" viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>
+      <span class="nm">Spool</span>
+      <span class="st" id="appState"><i></i>Checking…</span>
+    </header>
+
+    <section class="p-sec" aria-labelledby="page-h">
+      <h2 id="page-h">On this page <span id="site"></span></h2>
+      <div id="streamList"></div>
+      <div id="helperBox" class="helper" hidden></div>
+    </section>
+
+    <section class="p-sec dl" id="jobsSection" hidden aria-labelledby="dl-h">
+      <h2 id="dl-h">Downloads <span id="jobsMeta" class="num"></span><button id="btnClear" class="clear" hidden title="Remove saved, failed and cancelled downloads from the list (the files stay)">Clear</button></h2>
+      <div id="jobList"></div>
+    </section>
+
+    <div class="switchrow" id="catchRow" hidden>
+      <div class="l"><b>Catch downloads on this site</b><span id="catchHint">Files you download here open in Spool</span></div>
+      <button class="sw" id="catchSwitch" role="switch" aria-checked="true" aria-label="Catch downloads on this site"></button>
+    </div>
+
+    <footer class="p-foot">
+      <label class="mini"><input type="checkbox" id="toggleEnabled" checked /> Player button</label>
+      <span class="spacer"></span>
+      <button id="btnRefresh" class="ghost">Scan again</button>
+      <button id="btnOpenApp" class="open">Open Spool</button>
+    </footer>
+    <script src="config.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

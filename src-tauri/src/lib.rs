@@ -1,0 +1,484 @@
+pub mod core;
+mod engine_http;
+mod engine_ytdlp;
+pub mod ext;
+pub mod host;
+mod jobs;
+mod probe;
+pub mod register;
+mod settings;
+mod tools;
+mod util;
+
+use crate::core::{core, ConfirmRequest, StartRequest};
+use crate::settings::Settings;
+use serde_json::Value;
+use std::sync::Arc;
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
+
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// One window per download: it asks first, then shows that download's progress.
+pub fn open_download_window(app: &AppHandle, job_id: &str) {
+    let label = format!("dl-{job_id}");
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    let app2 = app.clone();
+    let id = job_id.to_string();
+    // Built off the main thread: on Windows, creating a webview from the main thread's own
+    // event handling deadlocks.
+    tauri::async_runtime::spawn(async move {
+        let url = WebviewUrl::App(format!("index.html#/download/{id}").into());
+        let _ = WebviewWindowBuilder::new(&app2, &label, url)
+            .title("Spool")
+            .decorations(false)
+            .inner_size(480.0, 720.0)
+            .min_inner_size(420.0, 520.0)
+            .resizable(true)
+            .center()
+            .focused(true)
+            .build();
+    });
+}
+
+// ---------- tray ----------
+
+const RUNNING: [&str; 3] = ["starting", "downloading", "saving"];
+
+/// The tray menu as last built: which downloads it lists (rebuilt only when that changes) and
+/// their items, whose text is updated in place so an open menu is never swapped out.
+struct TrayMenu {
+    shape: String,
+    tip: String,
+    items: Vec<(MenuItem<tauri::Wry>, String)>,
+}
+static TRAY: Mutex<Option<TrayMenu>> = Mutex::new(None);
+
+fn short(name: &str, max: usize) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max {
+        name.to_string()
+    } else {
+        format!("{}…", chars[..max - 1].iter().collect::<String>().trim_end())
+    }
+}
+
+fn tray_line(j: &jobs::Job) -> String {
+    let name = short(if j.file_name.is_empty() { &j.title } else { &j.file_name }, 42);
+    let state = if j.status == "paused" {
+        "Paused".to_string()
+    } else if j.status == "saving" {
+        "Saving".to_string()
+    } else if j.size > 0 {
+        format!("{}%", ((j.downloaded as f64 / j.size as f64) * 100.0).floor() as u64)
+    } else if j.fraction > 0.0 {
+        format!("{}%", (j.fraction * 100.0).floor() as u64)
+    } else {
+        "…".to_string()
+    };
+    format!("{state}   {name}")
+}
+
+/// The tray menu lists the downloads in progress (click one to see its window), with Pause all
+/// or Resume all. The tooltip sums them up.
+pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
+    let Some(tray) = app.tray_by_id("main") else { return };
+    let active: Vec<&jobs::Job> = all.iter().filter(|j| RUNNING.contains(&j.status.as_str()) || j.status == "paused").take(8).collect();
+    let running = active.iter().filter(|j| RUNNING.contains(&j.status.as_str())).count();
+    let lines: Vec<String> = active.iter().map(|j| tray_line(j)).collect();
+    let shape = format!("{}|{}", running > 0, active.iter().map(|j| j.id.as_str()).collect::<Vec<_>>().join(","));
+    let tip = match running {
+        0 if active.is_empty() => "Spool".to_string(),
+        0 => format!("Spool · {} paused", active.len()),
+        n => format!("Spool · {n} downloading"),
+    };
+    let mut state = TRAY.lock().unwrap();
+    if let Some(t) = state.as_mut().filter(|t| t.shape == shape) {
+        for ((item, shown), line) in t.items.iter_mut().zip(&lines) {
+            if shown != line {
+                let _ = item.set_text(line);
+                *shown = line.clone();
+            }
+        }
+        if t.tip != tip {
+            let _ = tray.set_tooltip(Some(&tip));
+            t.tip = tip;
+        }
+        return;
+    }
+    let _ = tray.set_tooltip(Some(&tip));
+    let mut items = Vec::new();
+    let mut build = || -> tauri::Result<Menu<tauri::Wry>> {
+        let menu = Menu::new(app)?;
+        if !active.is_empty() {
+            menu.append(&MenuItem::with_id(app, "hdr", if running > 0 { "Downloading" } else { "Paused" }, false, None::<&str>)?)?;
+            for (j, line) in active.iter().zip(&lines) {
+                let item = MenuItem::with_id(app, format!("job:{}", j.id), line, true, None::<&str>)?;
+                menu.append(&item)?;
+                items.push((item, line.clone()));
+            }
+            menu.append(&PredefinedMenuItem::separator(app)?)?;
+            if running > 0 {
+                menu.append(&MenuItem::with_id(app, "pauseall", "Pause all", true, None::<&str>)?)?;
+            } else {
+                menu.append(&MenuItem::with_id(app, "resumeall", "Resume all", true, None::<&str>)?)?;
+            }
+        }
+        menu.append(&MenuItem::with_id(app, "open", "Open Spool", true, None::<&str>)?)?;
+        menu.append(&MenuItem::with_id(app, "folder", "Open downloads folder", true, None::<&str>)?)?;
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+        menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
+        Ok(menu)
+    };
+    if let Ok(menu) = build() {
+        let _ = tray.set_menu(Some(menu));
+        *state = Some(TrayMenu { shape, tip, items });
+    }
+}
+
+fn pause_all() {
+    for j in core().jobs.snapshot().iter().filter(|j| RUNNING.contains(&j.status.as_str())) {
+        core::pause(&j.id);
+    }
+}
+
+fn resume_all() {
+    for j in core().jobs.snapshot().iter().filter(|j| j.status == "paused") {
+        core::resume(&j.id);
+    }
+}
+
+// ---------- commands the windows call ----------
+
+/// "Show in main window" on a download's title bar.
+#[tauri::command]
+fn show_in_main(app: AppHandle, id: String) {
+    show_main_window(&app);
+    let _ = app.emit_to("main", "select-job", id);
+}
+
+#[tauri::command]
+fn get_jobs() -> Vec<jobs::Job> {
+    core().jobs.snapshot()
+}
+
+#[tauri::command]
+fn get_job(id: String) -> Option<jobs::Job> {
+    core().jobs.get(&id)
+}
+
+#[tauri::command]
+async fn request_download(request: StartRequest) -> Result<String, String> {
+    core::request(request)
+}
+
+#[tauri::command]
+fn confirm_download(id: String, request: ConfirmRequest) -> Result<(), String> {
+    core::confirm(&id, request)
+}
+
+#[tauri::command]
+fn pause_job(id: String) {
+    core::pause(&id);
+}
+
+#[tauri::command]
+fn resume_job(id: String) {
+    core::resume(&id);
+}
+
+#[tauri::command]
+fn cancel_job(id: String) {
+    core::cancel(&id);
+}
+
+#[tauri::command]
+fn remove_jobs(ids: Vec<String>) {
+    core::remove(&ids);
+}
+
+#[tauri::command]
+fn set_job_limit(id: String, on: bool) {
+    let limit = if on { core().settings.get().speed_limit_kbps } else { 0 };
+    core().jobs.update(&id, |j| j.limit_kbps = limit);
+}
+
+#[tauri::command]
+fn show_job(id: String) {
+    if let Some(job) = core().jobs.get(&id) {
+        match job.paths.first() {
+            Some(p) => util::reveal(std::path::Path::new(p)),
+            None => util::reveal(std::path::Path::new(&job.dir)),
+        }
+    }
+}
+
+/// Opens the finished file with its usual program (Play / Open).
+#[tauri::command]
+fn open_job_file(id: String) {
+    if let Some(p) = core().jobs.get(&id).and_then(|j| j.paths.first().cloned()) {
+        let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
+    }
+}
+
+#[tauri::command]
+async fn open_job_window(app: AppHandle, id: String) {
+    open_download_window(&app, &id);
+}
+
+#[tauri::command]
+fn open_download_folder() {
+    let dir = core::download_dir(core());
+    let _ = std::fs::create_dir_all(&dir);
+    util::reveal(&dir);
+}
+
+/// The browser extension ships inside the app folder, ready for "Load unpacked".
+#[tauri::command]
+fn open_extension_folder(app: AppHandle) {
+    let bundled = app.path().resource_dir().map(|d| d.join("extension")).ok().filter(|d| d.join("manifest.json").is_file());
+    let dev = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("extension");
+    let dir = bundled.unwrap_or(dev);
+    let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+}
+
+#[tauri::command]
+async fn pick_folder(app: AppHandle, start: String) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file().set_title("Choose where to save");
+    if !start.is_empty() {
+        dialog = dialog.set_directory(start);
+    }
+    dialog.pick_folder(move |path| {
+        let _ = tx.send(path.map(|p| p.to_string()));
+    });
+    rx.await.ok().flatten()
+}
+
+#[tauri::command]
+fn get_tabs() -> Option<Value> {
+    core().hub.tabs()
+}
+
+#[tauri::command]
+fn extension_connected() -> bool {
+    core().hub.connected()
+}
+
+#[tauri::command]
+fn focus_tab(tab_id: i64) {
+    core().hub.broadcast(&serde_json::json!({ "type": "focus_tab", "tabId": tab_id }));
+}
+
+#[tauri::command]
+fn rescan_tab(tab_id: i64) {
+    core().hub.broadcast(&serde_json::json!({ "type": "rescan_tab", "tabId": tab_id }));
+}
+
+#[tauri::command]
+fn tools_status() -> tools::ToolsStatus {
+    core().tools.status()
+}
+
+#[tauri::command]
+async fn setup_tools() -> Result<(), String> {
+    let tools = core().tools.clone();
+    tools.setup().await.map_err(|e| format!("{e:#}"))?;
+    tools.check_updates().await;
+    Ok(())
+}
+
+#[tauri::command]
+async fn check_updates() -> tools::ToolsStatus {
+    let tools = core().tools.clone();
+    tools.check_updates().await;
+    tools.status()
+}
+
+#[tauri::command]
+async fn update_tools() -> Result<String, String> {
+    let tools = core().tools.clone();
+    tools.update_ytdlp().await.map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+async fn update_and_retry(id: String) -> Result<(), String> {
+    core::update_and_retry(&id).await
+}
+
+#[tauri::command]
+async fn reprobe(id: String) {
+    core::reprobe(&id).await;
+}
+
+#[tauri::command]
+fn get_settings() -> Settings {
+    core().settings.get()
+}
+
+#[tauri::command]
+fn set_settings(settings: Settings) -> Settings {
+    let saved = core().settings.set(settings);
+    core::broadcast_settings(core());
+    saved
+}
+
+#[tauri::command]
+fn app_info() -> Value {
+    serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "downloadDir": core::download_dir(core()).display().to_string() })
+}
+
+// ---------- app ----------
+
+pub fn run() {
+    let background = std::env::args().any(|a| a == "--background");
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--background") {
+                show_main_window(app);
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let tools = Arc::new(tools::Tools::new());
+            {
+                let h = handle.clone();
+                tools.set_listener(move |status| {
+                    let _ = h.emit("tools", status);
+                });
+            }
+            let c = core::init(core::Core {
+                jobs: Arc::new(jobs::JobManager::load(util::data_dir().join("jobs.json"))),
+                tools: tools.clone(),
+                hub: ext::ExtHub::default(),
+                settings: settings::SettingsStore::load(),
+                app: handle.clone(),
+            });
+            // A test copy on its own channel leaves the browser registration alone.
+            if std::env::var_os("STREAMPULSE_PIPE").is_some() {
+            } else if let Err(e) = register::register() {
+                eprintln!("register: {e:#}");
+            }
+            if c.settings.get().start_with_windows {
+                settings::set_run_at_login(true); // keeps the entry pointing at this copy of the app
+            }
+            ext::spawn_server();
+            core::spawn_ticker(c.clone());
+            core::spawn_scheduler(c.clone());
+            // On every start: see what is installed, then (if wanted) look for updates. Nothing is
+            // downloaded here; the window asks the person first.
+            let check = c.settings.get().check_updates_on_open;
+            tauri::async_runtime::spawn(async move {
+                tools.detect().await;
+                if check {
+                    tools.check_updates().await;
+                }
+            });
+
+            // Tray icon: downloads keep going when the windows are closed or hidden. Its menu is
+            // filled in by refresh_tray as downloads come and go.
+            let open = MenuItem::with_id(app, "open", "Open Spool", true, None::<&str>)?;
+            let folder = MenuItem::with_id(app, "folder", "Open downloads folder", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &folder, &quit])?;
+            TrayIconBuilder::with_id("main")
+                .icon(app.default_window_icon().cloned().expect("icon"))
+                .tooltip("Spool")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => show_main_window(app),
+                    "folder" => open_download_folder(),
+                    "quit" => app.exit(0),
+                    "pauseall" => pause_all(),
+                    "resumeall" => resume_all(),
+                    other => {
+                        if let Some(id) = other.strip_prefix("job:") {
+                            open_download_window(app, id);
+                        }
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        show_main_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            refresh_tray(&handle, &c.jobs.snapshot());
+
+            if !background {
+                show_main_window(&handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the main window hides it to the tray; Quit in the tray menu exits.
+            // Download windows close normally (their download carries on).
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+            // Closing a download window before pressing Start means "never mind".
+            if let WindowEvent::Destroyed = event {
+                if let Some(id) = window.label().strip_prefix("dl-") {
+                    let id = id.to_string();
+                    tauri::async_runtime::spawn(async move {
+                        let waiting = crate::core::core().jobs.get(&id).map(|j| j.status == "pending").unwrap_or(false);
+                        if waiting {
+                            crate::core::cancel(&id);
+                        }
+                    });
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_jobs,
+            get_job,
+            request_download,
+            confirm_download,
+            pause_job,
+            resume_job,
+            cancel_job,
+            remove_jobs,
+            set_job_limit,
+            show_job,
+            open_job_file,
+            open_job_window,
+            open_download_folder,
+            open_extension_folder,
+            pick_folder,
+            get_tabs,
+            extension_connected,
+            focus_tab,
+            rescan_tab,
+            tools_status,
+            setup_tools,
+            check_updates,
+            update_tools,
+            update_and_retry,
+            reprobe,
+            get_settings,
+            set_settings,
+            show_in_main,
+            app_info
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Spool");
+}

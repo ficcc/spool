@@ -1,0 +1,602 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, bytes, clock, displayName, duration, extOf, host, isRunning, on, speed, timeLeft, type Job, type Settings, type ToolsStatus } from './api';
+import { Check, Lanes } from './parts';
+import { FileTile, Icon } from './icons';
+import { TbButton, TitleBar, usePinned } from './TitleBar';
+
+function Picture({ job, className }: { job: Job; className: string }) {
+  const [broken, setBroken] = useState(false);
+  if (job.thumbnail && !broken) return <img className={className} src={job.thumbnail} alt="" onError={() => setBroken(true)} />;
+  return <FileTile ext={extOf(job)} className={className} big />;
+}
+
+function toLocalInput(ms: number) {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function at(hour: number, dayOffset = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + dayOffset);
+  d.setHours(hour, 0, 0, 0);
+  if (dayOffset === 0 && d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+export function DownloadWindow({ id }: { id: string }) {
+  const [job, setJob] = useState<Job | null>(null);
+  const [gone, setGone] = useState(false);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [tools, setTools] = useState<ToolsStatus | null>(null);
+  // the confirm form
+  const [name, setName] = useState('');
+  const [optionId, setOptionId] = useState('');
+  const [dir, setDir] = useState('');
+  const [connections, setConnections] = useState(8);
+  const [limit, setLimit] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
+  const [when, setWhen] = useState(() => toLocalInput(at(1)));
+  const [askRetry, setAskRetry] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const touched = useRef({ name: false, option: false, dir: false });
+  const win = useMemo(() => getCurrentWindow(), []);
+  const [pinned, togglePinned] = usePinned();
+
+  useEffect(() => {
+    void api.job(id).then((j) => (j ? setJob(j) : setGone(true)));
+    void api.settings().then(setSettings);
+    void api.tools().then(setTools);
+    const offs = [
+      on<Job[]>('jobs', (jobs) => {
+        const j = jobs.find((x) => x.id === id);
+        if (j) setJob(j);
+        else setGone(true);
+      }),
+      on<ToolsStatus>('tools', setTools),
+      on<Settings>('settings', setSettings),
+    ];
+    return () => offs.forEach((f) => f());
+  }, [id]);
+
+  // Fill the form from the job until the person edits a field.
+  useEffect(() => {
+    if (!job || job.status !== 'pending') return;
+    if (!touched.current.name) setName(job.fileName);
+    if (!touched.current.option) setOptionId(job.optionId);
+    if (!touched.current.dir) setDir(job.dir);
+    setConnections((c) => (c === 8 ? job.connections || 8 : c));
+  }, [job]);
+
+  useEffect(() => {
+    if (job) setLimit(job.limitKbps > 0);
+  }, [job?.limitKbps]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The window title follows the download (it shows in the taskbar).
+  useEffect(() => {
+    if (!job) return;
+    const n = displayName(job);
+    const title =
+      job.status === 'pending'
+        ? `New download · Spool`
+        : isRunning(job)
+          ? `${Math.floor(job.fraction * 100)}% · ${n}`
+          : job.status === 'done'
+            ? `Saved · ${n}`
+            : `${job.phase || job.status} · ${n}`;
+    void win.setTitle(title);
+  }, [job?.status, job?.fraction, job?.fileName, job?.phase]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A hidden window comes back if its download fails, so the problem isn't missed.
+  useEffect(() => {
+    if (job?.status === 'error') void win.show();
+  }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Optionally close when finished.
+  useEffect(() => {
+    if (job?.status === 'done' && settings?.closeWindowWhenDone) {
+      const t = setTimeout(() => void win.close(), 1500);
+      return () => clearTimeout(t);
+    }
+  }, [job?.status, settings?.closeWindowWhenDone]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------- the window's own title bar ----------
+  const tbPct = job ? Math.floor((job.size > 0 ? job.downloaded / job.size : job.fraction) * 100) : 0;
+  const live = Boolean(job && (isRunning(job) || job.status === 'paused'));
+  const waiting = !job || job.status === 'pending';
+  const frame = (body: ReactNode) => (
+    <div className="shell">
+      <TitleBar
+        lead={
+          <>
+            {live && <span className={`tb-pct num ${job?.status === 'paused' ? 'paused' : ''}`}>{job?.status === 'paused' ? 'Paused' : `${tbPct}%`}</span>}
+            <span className="tb-title">{!job ? 'Spool' : waiting ? 'New download' : displayName(job)}</span>
+          </>
+        }
+        actions={
+          <>
+            <TbButton icon="pin" label={pinned ? 'Stop keeping on top' : 'Keep on top of other windows'} on={pinned} onClick={togglePinned} />
+            {!waiting && <TbButton icon="list" label="Show in the main window" onClick={() => void api.showInMain(id)} />}
+          </>
+        }
+        controls={
+          <>
+            {waiting ? (
+              <TbButton icon="minus" label="Minimise" onClick={() => void win.minimize()} />
+            ) : (
+              <TbButton icon="tray" label="Hide to the tray (the download keeps going)" onClick={() => void win.hide()} />
+            )}
+            <TbButton icon="close" kind="close" label={waiting ? 'Close (cancels this download)' : live ? 'Close (the download keeps going)' : 'Close'} onClick={() => void win.close()} />
+          </>
+        }
+      />
+      {live && (
+        <div className={`tb-progress ${job?.status === 'paused' ? 'paused' : ''}`}>
+          <i style={{ width: `${tbPct}%` }} />
+        </div>
+      )}
+      {body}
+    </div>
+  );
+
+  if (gone)
+    return frame(
+      <div className="win">
+        <h1>This download is no longer in the list</h1>
+        <div className="buttons">
+          <button className="btn" onClick={() => void win.close()}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  if (!job) return frame(<div className="win" />);
+
+  const opt = job.options.find((o) => o.id === (job.status === 'pending' ? optionId : job.optionId));
+  const ext = opt?.ext || extOf(job);
+  const site = host(job.pageUrl || job.url);
+
+  const header = (
+    <div className="obj">
+      <Picture job={job} className="pic" />
+      <div style={{ minWidth: 0 }}>
+        <div className="nm">{job.status === 'pending' ? job.title || name || site : displayName(job)}</div>
+        <div className="sub num">
+          {site}
+          {job.duration ? ` · ${duration(job.duration)}` : ''}
+          {job.status !== 'pending' && opt ? ` · ${opt.label}` : ''}
+        </div>
+      </div>
+    </div>
+  );
+
+  // ---------- before it starts ----------
+  if (job.status === 'pending') {
+    const probing = job.probe === 'probing';
+    const needsSetup = job.engine === 'ytdlp' && tools && !tools.ready;
+    const start = async (startAt: number | null) => {
+      setBusy(true);
+      try {
+        await api.confirm(id, { fileName: name.trim(), optionId, dir: dir.trim(), connections, startAt, limit });
+        if (startAt) void win.close();
+        else if (settings?.hideWindowAfterStart) void win.hide();
+      } finally {
+        setBusy(false);
+      }
+    };
+    return frame(
+      <div className="win">
+        {header}
+        {needsSetup && (
+          <div className="errbox" style={{ background: '#1c1410', color: 'var(--muted)' }}>
+            <b style={{ color: '#fff' }}>Video downloads need a one-time setup</b>
+            <div>Spool needs {tools.missing.join(', ')}.</div>
+            <div className="buttons" style={{ marginTop: 10 }}>
+              <button className="btn primary" disabled={tools.busy} onClick={() => void api.setupTools().then(() => api.reprobe(id))}>
+                {tools.busy ? tools.message : 'Set up now'}
+              </button>
+            </div>
+          </div>
+        )}
+        {job.probe === 'failed' && !needsSetup && (
+          <div className="errbox">
+            {job.probeError}
+            {job.needsUpdate && (
+              <div className="buttons" style={{ marginTop: 10 }}>
+                <span style={{ color: 'var(--muted)', fontSize: 13 }} className="num">
+                  {tools?.latestYtdlp ? `yt-dlp ${tools.latestYtdlp} is available.` : ''}
+                </span>
+                <span className="spacer" />
+                <button className="btn primary" disabled={busy} onClick={() => { setBusy(true); void api.updateTools().then(() => api.reprobe(id)).finally(() => setBusy(false)); }}>
+                  {busy ? 'Updating…' : 'Update yt-dlp and look again'}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="field">
+          <label htmlFor="fn">File name</label>
+          <div className="input">
+            <input
+              id="fn"
+              value={name}
+              placeholder={probing ? 'Looking at the link…' : 'File name'}
+              onChange={(e) => {
+                touched.current.name = true;
+                setName(e.target.value);
+              }}
+            />
+            <span className="side-txt">.{ext}</span>
+          </div>
+        </div>
+
+        <div className="field">
+          <span className="label">{job.options.length > 1 || probing ? 'Quality' : 'File'}</span>
+          <div className="qual num" role="radiogroup" aria-label="Quality">
+            {probing && job.options.length === 0 ? (
+              <>
+                <div className="skeleton" />
+                <div className="skeleton" />
+                <div className="phase">Looking at the link for the qualities on offer…</div>
+              </>
+            ) : (
+              job.options.map((o) => (
+                <button
+                  key={o.id}
+                  className="opt"
+                  role="radio"
+                  aria-checked={optionId === o.id}
+                  onClick={() => {
+                    touched.current.option = true;
+                    setOptionId(o.id);
+                  }}
+                >
+                  <span className="r" />
+                  <span>{o.kind === 'file' ? `${o.label}${job.resumable ? ' · can pause and resume' : ''}` : o.label}</span>
+                  <span className="sz">{o.size ? bytes(o.size) : job.size && o.kind === 'file' ? bytes(job.size) : ''}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="dir">Save to</label>
+          <div className="joined">
+            <div className="input">
+              <input
+                id="dir"
+                value={dir}
+                onChange={(e) => {
+                  touched.current.dir = true;
+                  setDir(e.target.value);
+                }}
+              />
+            </div>
+            <button
+              onClick={() =>
+                void api.pickFolder(dir).then((p) => {
+                  if (p) {
+                    touched.current.dir = true;
+                    setDir(p);
+                  }
+                })
+              }
+            >
+              Browse
+            </button>
+          </div>
+        </div>
+
+        <div className="field row2">
+          <div>
+            <label htmlFor="ln">Link</label>
+            <div className="input">
+              <input id="ln" value={job.url} readOnly title={job.url} />
+            </div>
+          </div>
+          <div>
+            <span className="label">Connections</span>
+            <div className="stepper num">
+              <button aria-label="Fewer connections" onClick={() => setConnections((c) => Math.max(1, c - 1))}>
+                −
+              </button>
+              <span>{connections}</span>
+              <button aria-label="More connections" onClick={() => setConnections((c) => Math.min(16, c + 1))}>
+                +
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button className="checkrow" onClick={() => setLimit((v) => !v)} role="checkbox" aria-checked={limit}>
+          <span className={`box ${limit ? 'on' : ''}`}>{limit && <Check />}</span>
+          Limit speed to {settings ? (settings.speedLimitKbps >= 1024 ? `${settings.speedLimitKbps / 1024} MB/s` : `${settings.speedLimitKbps} KB/s`) : ''}
+        </button>
+        {settings && (
+          <button
+            className="checkrow"
+            style={{ marginTop: 10 }}
+            role="checkbox"
+            aria-checked={settings.askBeforeDownload}
+            onClick={() => void api.setSettings({ ...settings, askBeforeDownload: !settings.askBeforeDownload }).then(setSettings)}
+          >
+            <span className={`box ${settings.askBeforeDownload ? 'on' : ''}`}>{settings.askBeforeDownload && <Check />}</span>
+            Ask me before every download
+          </button>
+        )}
+
+        {scheduling && (
+          <div className="schedule">
+            <div className="presets">
+              <button className="chip" onClick={() => setWhen(toLocalInput(Date.now() + 3600_000))}>In 1 hour</button>
+              <button className="chip" onClick={() => setWhen(toLocalInput(at(1)))}>Tonight 1:00 AM</button>
+              <button className="chip" onClick={() => setWhen(toLocalInput(at(8, 1)))}>Tomorrow 8:00 AM</button>
+            </div>
+            <div className="input">
+              <input type="datetime-local" aria-label="Start time" value={when} onChange={(e) => setWhen(e.target.value)} />
+            </div>
+            <div className="phase num">
+              Starts {clock(new Date(when).getTime())}. Spool needs to be running then (it can start with Windows, in Settings).
+            </div>
+          </div>
+        )}
+
+        <div className="buttons">
+          <button
+            className="btn text"
+            onClick={() => {
+              void api.remove([id]);
+              void win.close();
+            }}
+          >
+            Cancel
+          </button>
+          <span className="spacer" />
+          {scheduling ? (
+            <>
+              <button className="btn" onClick={() => setScheduling(false)}>
+                Back
+              </button>
+              <button className="btn primary" disabled={busy || needsSetup === true} onClick={() => void start(new Date(when).getTime())}>
+                Schedule download
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="btn" onClick={() => setScheduling(true)}>
+                Schedule…
+              </button>
+              <button className="btn primary" disabled={busy || probing || needsSetup === true} onClick={() => void start(null)}>
+                {probing ? 'Looking…' : 'Start download'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- finished ----------
+  if (job.status === 'done') {
+    const took = job.finishedAt && job.startedAt ? (job.finishedAt - job.startedAt) / 1000 : 0;
+    return frame(
+      <div className="win">
+        <Picture job={job} className="donehero" />
+        <div className="saved">
+          <span className="tick">
+            <Icon name="check" size={12} />
+          </span>
+          Saved
+        </div>
+        <div className="sub num">
+          {bytes(job.size)}
+          {took > 0 ? ` in ${duration(took)} · average ${speed(job.size / Math.max(1, took))}` : ''}
+        </div>
+        <dl className="kv num">
+          <div>
+            <dt>File</dt>
+            <dd title={job.files.join(', ')}>{job.files.join(', ')}</dd>
+          </div>
+          <div>
+            <dt>Folder</dt>
+            <dd title={job.dir}>{job.dir}</dd>
+          </div>
+          {opt && (
+            <div>
+              <dt>Format</dt>
+              <dd>{opt.label}</dd>
+            </div>
+          )}
+        </dl>
+        {settings && (
+          <button className="checkrow" role="checkbox" aria-checked={settings.closeWindowWhenDone} onClick={() => void api.setSettings({ ...settings, closeWindowWhenDone: !settings.closeWindowWhenDone }).then(setSettings)}>
+            <span className={`box ${settings.closeWindowWhenDone ? 'on' : ''}`}>{settings.closeWindowWhenDone && <Check />}</span>
+            Close this window when a download finishes
+          </button>
+        )}
+        <div className="buttons">
+          <button className="btn text" onClick={() => void win.close()}>
+            Close
+          </button>
+          <span className="spacer" />
+          <button className="btn" onClick={() => void api.show(id)}>
+            <Icon name="folder" />
+            Open folder
+          </button>
+          <button className="btn primary" onClick={() => void api.open(id)}>
+            {job.mode === 'audio' || job.options.find((o) => o.id === job.optionId)?.kind !== 'file' ? (
+              <>
+                <Icon name="play" />
+                Play
+              </>
+            ) : (
+              'Open'
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- downloading, paused, scheduled, failed ----------
+  const pct = job.size ? Math.min(1, job.downloaded / job.size) : 0;
+  const running = isRunning(job);
+  const busyBar = running && (!job.size || job.status === 'saving' || job.status === 'starting');
+  return frame(
+    <div className="win">
+      {header}
+      {job.status === 'scheduled' ? (
+        <div className="schedule" style={{ marginTop: 18 }}>
+          <div style={{ font: '600 18px/24px var(--font-display)' }} className="num">
+            Starts {clock(job.startAt || 0)}
+          </div>
+          <div className="phase">Spool starts it then, as long as it's running (it can start with Windows, in Settings).</div>
+        </div>
+      ) : (
+        <>
+          <div className="big num">
+            <span className="pct">{job.size ? `${Math.floor(pct * 100)}%` : bytes(job.downloaded)}</span>
+            <span className="of">{job.size ? `${bytes(job.downloaded)} of ${bytes(job.size)}` : ''}</span>
+          </div>
+          <div className={`track ${job.status === 'paused' || job.status === 'error' ? 'paused' : ''} ${busyBar ? 'busy' : ''}`}>
+            <i style={{ width: `${(pct * 100).toFixed(1)}%` }} />
+          </div>
+          <div className="phase">
+            {job.status === 'paused'
+              ? job.engine === 'http'
+                ? job.resumable
+                  ? 'Paused. Every connection will pick up where it stopped.'
+                  : 'Paused. This server can\'t continue, so Resume starts it over.'
+                : 'Paused. Resume carries on from the pieces already downloaded.'
+              : job.status === 'error'
+                ? 'Stopped.'
+                : job.status === 'cancelled'
+                  ? 'Cancelled. What was downloaded so far was removed.'
+                  : job.engine === 'ytdlp' && job.mode !== 'audio' && job.phase.startsWith('Downloading')
+                    ? `${job.phase}. Picture and sound are joined into one MP4 at the end.`
+                    : job.phase}
+          </div>
+        </>
+      )}
+
+      {job.status !== 'scheduled' && (
+        <dl className="strip num">
+          <div>
+            <dt>Speed</dt>
+            <dd>{running && job.speed ? speed(job.speed) : '—'}</dd>
+          </div>
+          <div>
+            <dt>Time left</dt>
+            <dd>{running ? duration(timeLeft(job)) : '—'}</dd>
+          </div>
+          <div>
+            <dt>Resumable</dt>
+            <dd>{job.engine === 'ytdlp' ? 'Yes' : job.resumable ? 'Yes' : 'No'}</dd>
+          </div>
+        </dl>
+      )}
+
+      {job.status === 'error' && (
+        <div className="errbox">
+          {job.error}
+          {job.needsUpdate && !askRetry && (
+            <div className="buttons" style={{ marginTop: 10 }}>
+              <button className="btn primary" onClick={() => setAskRetry(true)}>
+                Update yt-dlp and retry…
+              </button>
+            </div>
+          )}
+          {askRetry && (
+            <div style={{ marginTop: 10, color: 'var(--muted)' }}>
+              <div className="num">Update yt-dlp{tools?.latestYtdlp ? ` to ${tools.latestYtdlp}` : ''} now and start this download again?</div>
+              <div className="buttons" style={{ marginTop: 8 }}>
+                <button className="btn text" onClick={() => setAskRetry(false)}>
+                  Not now
+                </button>
+                <button
+                  className="btn primary"
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void api.updateAndRetry(id).finally(() => {
+                      setBusy(false);
+                      setAskRetry(false);
+                    });
+                  }}
+                >
+                  {busy ? 'Updating…' : 'Update and retry'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {job.parts.length > 1 && job.status !== 'scheduled' && <Lanes job={job} />}
+
+      <dl className="kv num">
+        <div>
+          <dt>Saving to</dt>
+          <dd title={job.dir}>{job.dir}</dd>
+        </div>
+        <div>
+          <dt>Link</dt>
+          <dd title={job.url}>{job.url.replace(/^https?:\/\//, '')}</dd>
+        </div>
+      </dl>
+      {running && (
+        <div className="toggle">
+          <span>
+            Limit speed
+            {job.engine === 'ytdlp' && limit !== job.limitKbps > 0 ? ' (from the next resume for videos)' : ''}
+          </span>
+          <button
+            className="switch"
+            role="switch"
+            aria-checked={limit}
+            aria-label="Limit speed"
+            onClick={() => {
+              setLimit(!limit);
+              void api.setLimit(id, !limit);
+            }}
+          />
+        </div>
+      )}
+
+      <div className="buttons">
+        {job.status !== 'cancelled' && (
+          <button className="btn text danger" onClick={() => void api.cancel(id)}>
+            Cancel
+          </button>
+        )}
+        <span className="spacer" />
+        <button className="btn" onClick={() => void (running ? win.hide() : win.close())}>
+          {running ? 'Hide to tray' : 'Close'}
+        </button>
+        {running && (
+          <button className="btn" onClick={() => void api.pause(id)}>
+            Pause
+          </button>
+        )}
+        {job.status === 'paused' && (
+          <button className="btn primary" onClick={() => void api.resume(id)}>
+            Resume
+          </button>
+        )}
+        {job.status === 'scheduled' && (
+          <button className="btn primary" onClick={() => void api.resume(id)}>
+            Start now
+          </button>
+        )}
+        {(job.status === 'cancelled' || (job.status === 'error' && !job.needsUpdate)) && (
+          <button className="btn primary" onClick={() => void api.resume(id)}>
+            {job.status === 'cancelled' ? 'Start again' : 'Retry'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}

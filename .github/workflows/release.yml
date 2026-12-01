@@ -1,0 +1,75 @@
+# Builds Spool when a version tag is pushed (git tag v1.0.1 && git push origin v1.0.1) and puts
+# the installer and both extension packages on a draft GitHub release. Check it, then press
+# Publish on the release page; the website's download button always points at the latest one.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build, like v1.0.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install
+        run: npm ci
+
+      - name: Versions match the tag
+        run: node scripts/check-version.mjs ${{ env.TAG }}
+
+      - name: Build the app and installer
+        run: npx tauri build
+
+      - name: Package the extension
+        run: node scripts/package-extension.mjs
+
+      - name: Collect the release files
+        shell: pwsh
+        run: |
+          $v = "${{ env.TAG }}".TrimStart('v')
+          $setup = "src-tauri/target/release/bundle/nsis/Spool_${v}_x64-setup.exe"
+          Copy-Item $setup "release/Spool_${v}_x64-setup.exe"
+          # a fixed name too, so "latest/download/Spool-setup.exe" always works
+          Copy-Item $setup "release/Spool-setup.exe"
+          Copy-Item "release/spool-extension-${v}.zip" "release/spool-extension.zip"
+          # this version's notes, from its section of CHANGELOG.md
+          $log = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($v))\s*$(.*?)(?=^## |\z)")
+          $notes = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Spool $v" }
+          $notes += "`n`n**Install:** run ``Spool-setup.exe``, then add the browser extension: unzip ``spool-extension.zip`` and drag the folder onto edge://extensions or chrome://extensions with Developer mode on. Full guide: https://ficcc.github.io/spool/extension.html"
+          Set-Content release/notes.md $notes
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Spool ${{ env.TAG }}
+          body_path: release/notes.md
+          draft: true
+          files: |
+            release/Spool_*_x64-setup.exe
+            release/Spool-setup.exe
+            release/spool-extension.zip
+            release/spool-extension-*.zip

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Privacy policy · Spool</title>
+  <meta name="description" content="What Spool for Windows and the Spool browser extension read, keep and send. In short: nothing about you leaves your computer." />
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="site.css" />
+  <script>document.documentElement.classList.remove('no-js');</script>
+</head>
+<body>
+  <nav class="nav" aria-label="Site">
+    <a class="brand" href="./"><svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>Spool</a>
+    <a class="hide-s" href="./#how">How it works</a>
+    <a href="extension.html">Extension</a>
+    <a href="releases.html">Releases</a>
+    <a class="hide-s" href="privacy.html" aria-current="page">Privacy</a>
+    <a href="https://github.com/ficcc/spool">GitHub</a>
+  </nav>
+
+  <main class="doc">
+    <header>
+      <h1>Privacy policy.</h1>
+      <p>Spool has no servers, no accounts and no analytics. What it reads stays on your computer, and the only places it connects to are the sites you download from and GitHub.</p>
+    </header>
+
+    <div class="body">
+      <p><strong>In effect from 1 December 2026.</strong> This covers Spool for Windows, the Spool browser extension for Chrome, Edge and Brave, and this website.</p>
+
+      <h2>The short version</h2>
+      <ul>
+        <li>Spool doesn't collect, sell or share anything about you. There is no Spool server for it to go to.</li>
+        <li>The extension talks only to the Spool app on the same computer.</li>
+        <li>Your login for a site is used for that one download, then dropped. It is never saved.</li>
+        <li>Spool connects to the internet only to download what you ask for, and to GitHub to check for and fetch its video tools, which it asks you about first.</li>
+      </ul>
+
+      <h2>Spool for Windows</h2>
+      <h3>What it keeps on your computer</h3>
+      <p>In <code>%LOCALAPPDATA%\com.streampulse.app</code> (the folder name dates from Spool's earlier name):</p>
+      <ul>
+        <li><strong>Your downloads list:</strong> each download's name, link, the page it came from, the folder, its size and progress, and for a paused download which parts are done. This is what lets a download carry on after a restart.</li>
+        <li><strong>Your settings.</strong></li>
+        <li><strong>The video tools</strong> you agreed to install: yt-dlp, ffmpeg and a small JavaScript runtime.</li>
+      </ul>
+      <p>Remove a download from the list and its entry is gone. Uninstalling Spool from Windows Settings removes the app; tick the option to delete its data as well, or delete that folder yourself. Your downloaded files are never touched.</p>
+
+      <h3>Where it connects</h3>
+      <ul>
+        <li><strong>The sites you download from.</strong> Spool sends them the same requests your browser would for that file or video. When a download came from your browser, it carries the browser's identity (its User-Agent), the page you were on (as the Referer) and your cookies for that site, so files you're allowed to open download too.</li>
+        <li><strong>GitHub (api.github.com), once each time Spool opens,</strong> to read the version number of the newest yt-dlp. You can switch this off in Settings. Nothing about you is sent, beyond what any web request carries, such as your IP address.</li>
+        <li><strong>GitHub (github.com), only when you say yes,</strong> to download or update yt-dlp, ffmpeg (from yt-dlp's FFmpeg builds) and QuickJS.</li>
+        <li><strong>yt-dlp</strong>, when it saves a video, connects to that video's site, as a browser would.</li>
+      </ul>
+
+      <h3>Your logins</h3>
+      <p>Spool receives a site's cookies only together with a download from that site, from the extension, and only for that site. It holds them in memory for that download. When yt-dlp needs them, they are written to a temporary file in Spool's data folder, which is deleted as soon as that download stops or finishes. They are never written to the downloads list, never logged, and never sent anywhere except to the site they belong to.</p>
+
+      <h2>The browser extension</h2>
+      <h3>What it reads</h3>
+      <ul>
+        <li><strong>Addresses of videos, audio and streams</strong> that the pages you visit load, and those pages' titles and preview pictures, to list what can be downloaded.</li>
+        <li><strong>Downloads your browser starts</strong>: their address, name and size, to hand them to Spool. Hold Alt while clicking, or switch a site off, and the browser keeps them.</li>
+        <li><strong>Your cookies for a site</strong>, only at the moment you download something from it, and only to pass them to Spool for that download.</li>
+      </ul>
+      <h3>Where it goes</h3>
+      <p>Only to the Spool app on the same computer, through the browser's native messaging, which can't reach other computers. The extension has no server and sends nothing over the internet itself. If Spool for Windows isn't installed, the extension saves plain videos through your browser's own downloads instead.</p>
+      <h3>What it keeps</h3>
+      <ul>
+        <li>The list of videos found on your open tabs and your recent downloads, in the browser's session storage, which empties when you close the browser.</li>
+        <li>Your choices: whether the player button shows, whether downloads are caught, and the sites where the browser keeps its downloads.</li>
+      </ul>
+      <p>The extension's use of this information is limited to the purpose above: finding and downloading what you ask for. It is not sold, not used for advertising, not used to decide creditworthiness or for lending, and not shared with anyone.</p>
+
+      <h2>This website</h2>
+      <p>This site uses no cookies and no analytics. It is hosted on GitHub Pages, and GitHub may keep standard server logs of visits; see <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>. The Releases page asks GitHub's public API for the list of releases, straight from your browser.</p>
+
+      <h2>Children</h2>
+      <p>Spool doesn't knowingly collect anything from anyone, children included.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes, the new version is posted here with its date, and every earlier version stays in the project's history on GitHub.</p>
+
+      <h2>Questions</h2>
+      <p>Ask on <a href="https://github.com/ficcc/spool/issues">GitHub Issues</a>. For something you'd rather not post in public, say so in a short issue and you'll be given a private way to reach the maintainer.</p>
+    </div>
+
+    <aside class="aside">
+      <div class="card">
+        <b>Every connection Spool makes</b>
+        <p>The sites you download from.</p>
+        <p>api.github.com, to check yt-dlp's version (can be switched off).</p>
+        <p>github.com, to fetch tools, only after you agree.</p>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="doc-foot">
+    <span>MIT licence · © 2026 ficcc</span>
+    <nav aria-label="More"><a href="./">Home</a><a href="extension.html">Extension guide</a><a href="releases.html">Releases</a><a href="https://github.com/ficcc/spool/issues">Report a problem</a></nav>
+  </footer>
+  <script src="site.js"></script>
+</body>
+</html>

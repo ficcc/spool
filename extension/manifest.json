@@ -1,0 +1,54 @@
+{
+  "manifest_version": 3,
+  "name": "Spool",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtg06CeZgkaVQKlgsCO9ZHRJRW6vcNTMQplU2WjbUkv6CMMgvNjUJSMUBwBmsq7xk8MV3nBeYvPPJ0S9s47+hwHWyhWQ6x1WB1x6V488aNlyzsmiZ6WujVm4gxmSFsnF14tQmroWIzbBT99dGvTmFmgMKZYoC2A8lva/8NmeS32YEKcyyQ+peJa0edNGnejSfh8SX0YsCOqkCpM7mV+nYmiWNHaKNUU9civBKLJFZQYE0v3XfyI9Dx9CNXwCxQpdayGGR8+joCCYI50AbYRPVTaz7TJ6LWWFqhv5KG9++g0DmYIPXi+E12x1rrodTObuU7ODhbsImqcKBH/WupJRCNQIDAQAB",
+  "minimum_chrome_version": "116",
+  "description": "Spots videos and catches file downloads in Chrome and Edge, and hands them to the Spool download manager for Windows.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Spool",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "config.js",
+        "content.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ],
+  "permissions": [
+    "webRequest",
+    "tabs",
+    "storage",
+    "downloads",
+    "contextMenus",
+    "offscreen",
+    "declarativeNetRequestWithHostAccess",
+    "nativeMessaging",
+    "cookies"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

@@ -1,0 +1,14 @@
+ffmpeg-core.js and ffmpeg-core.wasm in this folder are ffmpeg.wasm (@ffmpeg/core 0.12, UMD build),
+a WebAssembly build of FFmpeg. They are not covered by Spool's MIT licence.
+
+This build of FFmpeg is configured with --enable-gpl and includes libx264, libx265, libvpx,
+libmp3lame, libtheora and libvorbis, so it is distributed under the GNU General Public License,
+version 2 or later.
+
+Spool's extension loads it as a separate program, only to join video and audio streams when the
+Spool app for Windows isn't installed.
+
+Source code:
+  ffmpeg.wasm   https://github.com/ffmpegwasm/ffmpeg.wasm
+  FFmpeg        https://ffmpeg.org/download.html#get-sources
+GPL v2        https://www.gnu.org/licenses/old-licenses/gpl-2.0.html

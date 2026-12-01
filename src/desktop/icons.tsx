@@ -1,0 +1,117 @@
+import type { ReactNode } from 'react';
+
+/**
+ * Spool's own icons. One language throughout: a 16px grid, 1.5px round strokes, no fills
+ * except the mark. Interface icons inherit the text colour; only the mark carries the orange.
+ */
+const ui: Record<string, ReactNode> = {
+  // destinations
+  downloads: <path d="M8 2.5v7M5 6.5l3 3 3-3M2.5 10.5v1.5a1.5 1.5 0 001.5 1.5h8a1.5 1.5 0 001.5-1.5v-1.5" />,
+  active: <path d="M4 3v6.5M8 3v10M12 3v4.5" />,
+  paused: <path d="M6 3.5v9M10 3.5v9" />,
+  scheduled: <path d="M8 2.5a5.5 5.5 0 110 11 5.5 5.5 0 010-11zM8 5v3.2l2.2 1.4" />,
+  failed: <path d="M8 2.5a5.5 5.5 0 110 11 5.5 5.5 0 010-11zM8 5.2v3.3M8 10.8v.01" />,
+  saved: <path d="M3 8.5l3.2 3.2L13 4.8" />,
+  video: <path d="M2.5 4.5h11v7h-11zM7 6.6v2.8l2.4-1.4z" />,
+  music: <path d="M6 11.5V3.8l6.5-1.3v7.5M6 11.5a1.75 1.75 0 11-3.5 0 1.75 1.75 0 013.5 0zM12.5 10a1.75 1.75 0 11-3.5 0 1.75 1.75 0 013.5 0z" />,
+  files: <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />,
+  tabs: <path d="M2.5 3.5h11v9h-11zM2.5 6h11M4.5 4.75h.01M6.25 4.75h.01" />,
+  settings: <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M10 3v3M6 10v3" />,
+  // actions
+  link: <path d="M6.5 9.5l3-3M5 8l-1.4 1.4a2.5 2.5 0 003.5 3.5L8.5 11.5M11 8l1.4-1.4A2.5 2.5 0 008.9 3.1L7.5 4.5" />,
+  plus: <path d="M8 3v10M3 8h10" />,
+  more: <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />,
+  folder: <path d="M2.5 4.5a1 1 0 011-1h3l1.5 1.5h4.5a1 1 0 011 1v6a1 1 0 01-1 1h-9a1 1 0 01-1-1z" />,
+  play: <path d="M5 3.2v9.6L12.5 8z" />,
+  pause: <path d="M5.5 3.5v9M10.5 3.5v9" />,
+  retry: <path d="M12.8 6.5A5 5 0 103.6 10.3M13 3v3.5H9.5" />,
+  update: <path d="M8 12.5V3.5M4.5 7L8 3.5 11.5 7M3 13.5h10" />,
+  check: <path d="M3 8.5l3.2 3.2L13 4.8" />,
+  pin: <path d="M9.5 2.5l4 4-2.2 1.2-2 3.3.2 2-5-5 2-.2L9.8 5.7zM5.5 10.5l-3 3" />,
+  list: <path d="M5.5 4.5h7M5.5 8h7M5.5 11.5h7M3 4.5h.01M3 8h.01M3 11.5h.01" />,
+  tray: <path d="M4 6.5l4 4 4-4" />,
+  minus: <path d="M3.5 8h9" />,
+  max: <path d="M3.5 3.5h9v9h-9z" />,
+  restore: <path d="M5.5 3.5h7v7M3.5 5.5h7v7h-7z" />,
+  close: <path d="M4 4l8 8M12 4l-8 8" />,
+};
+
+export type IconName = keyof typeof ui;
+
+export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {ui[name]}
+    </svg>
+  );
+}
+
+/** Spool's mark: a spool of thread with a loose end. Below 24px it switches to its own simpler drawing. */
+export function Mark({ size = 24 }: { size?: number }) {
+  if (size < 24)
+    return (
+      <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
+        <rect width="16" height="16" rx="3.5" fill="#ff7a33" />
+        <rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000" />
+        <rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000" />
+        <rect x="4.5" y="4" width="6" height="8" fill="#000" />
+        <path d="M4.5 8H10.5" stroke="#ff7a33" strokeWidth="1" />
+        <path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" strokeWidth="1.1" strokeLinecap="round" />
+      </svg>
+    );
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
+      <rect width="100" height="100" rx="24" fill="#ff7a33" />
+      <rect x="20" y="17" width="54" height="11" rx="5.5" fill="#000" />
+      <rect x="20" y="72" width="54" height="11" rx="5.5" fill="#000" />
+      <rect x="29" y="26" width="36" height="48" fill="#000" />
+      <path d="M29 39H65M29 50H65M29 61H65" stroke="#ff7a33" strokeWidth="3" />
+      <path d="M65 44C78 44 82 56 83 83" fill="none" stroke="#000" strokeWidth="5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+// ---------- file kinds, for downloads without a picture ----------
+
+export type FileKind = 'video' | 'audio' | 'archive' | 'document' | 'program' | 'image' | 'file';
+
+const KINDS: [FileKind, string[]][] = [
+  ['video', ['mp4', 'webm', 'mkv', 'mov', 'm4v', 'avi', 'flv', 'ts', 'm3u8', 'mpd']],
+  ['audio', ['mp3', 'm4a', 'ogg', 'opus', 'flac', 'wav', 'aac']],
+  ['archive', ['zip', 'rar', '7z', 'tar', 'gz', 'xz', 'bz2']],
+  ['document', ['pdf', 'doc', 'docx', 'txt', 'epub', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'md']],
+  ['program', ['exe', 'msi', 'msix', 'dmg', 'apk', 'iso', 'appx']],
+  ['image', ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'heic']],
+];
+
+export function kindOfExt(ext: string): FileKind {
+  const e = ext.toLowerCase();
+  return KINDS.find(([, list]) => list.includes(e))?.[0] || 'file';
+}
+
+// 24px drawings, same stroke language as the interface icons.
+const kindArt: Record<FileKind, ReactNode> = {
+  video: <path d="M3.5 5.5h17v13h-17zM10 9.4v5.2l4.4-2.6z" />,
+  audio: <path d="M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM19 15.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />,
+  archive: <path d="M3.5 4h17v3.5h-17zM4.5 7.5v12h15v-12M10 11h4" />,
+  document: <path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 16.5h5" />,
+  program: <path d="M3.5 4.5h17v15h-17zM3.5 8h17M7.5 11.5l3 2.5-3 2.5M12.5 16.5h4" />,
+  image: <path d="M3.5 4.5h17v15h-17zM20.5 15.5l-5-5-9 9M9.5 8.8a1.3 1.3 0 11-2.6 0 1.3 1.3 0 012.6 0z" />,
+  file: <path d="M6 3h8l5 5v13H6zM14 3v5h5" />,
+};
+
+/**
+ * The tile shown where a download has no picture: its kind drawn, its type written small.
+ * Sized by its container (the list's 64x40 slot, the details panel's 16:9, the window's tile).
+ */
+export function FileTile({ ext, className, big }: { ext: string; className?: string; big?: boolean }) {
+  const kind = kindOfExt(ext);
+  return (
+    <div className={`filetile ${big ? 'big' : ''} ${className || ''}`}>
+      <svg width={big ? 40 : 20} height={big ? 40 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={big ? 1.25 : 1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {kindArt[kind]}
+      </svg>
+      {big && <span>{ext.toUpperCase()}</span>}
+    </div>
+  );
+}

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Spool: a free download manager for Windows</title>
+  <meta name="description" content="Spool catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped. Free and open source, for Windows 10 and 11." />
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml" />
+  <meta property="og:title" content="Spool: a free download manager for Windows" />
+  <meta property="og:description" content="Catches your browser's downloads, eight connections at once, and picks up where it stopped." />
+  <meta property="og:image" content="https://ficcc.github.io/spool/img/main-window.png" />
+  <link rel="stylesheet" href="site.css" />
+  <script>document.documentElement.classList.remove('no-js');</script>
+</head>
+<body>
+  <header class="hero">
+    <nav class="nav" aria-label="Site">
+      <a class="brand" href="./"><svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>Spool</a>
+      <a class="hide-s" href="#how">How it works</a>
+      <a href="extension.html">Extension</a>
+      <a href="releases.html">Releases</a>
+      <a class="hide-s" href="privacy.html">Privacy</a>
+      <a href="https://github.com/ficcc/spool">GitHub</a>
+    </nav>
+
+    <h1 class="name" aria-label="Spool">Sp<span class="lanes-o" data-ui aria-hidden="true"><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i></span>ol</h1>
+
+    <div class="foot wrap">
+      <p class="lede">A free download manager for Windows. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
+      <div class="act">
+        <a class="btn primary" href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7M5 6.5l3 3 3-3M2.5 10.5v1.5a1.5 1.5 0 001.5 1.5h8a1.5 1.5 0 001.5-1.5v-1.5"/></svg>
+          Download for Windows
+        </a>
+        <span class="meta">Windows 10 and 11 · about 28 MB · free and open source</span>
+        <a class="alt" href="extension.html">Then add the browser extension</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="shot-band">
+    <figure class="shutter" data-shutter>
+      <img src="img/main-window.png" width="1320" height="820" alt="Spool's main window: a list of downloads, with a paused 5.7 GB Ubuntu disc image selected and its eight connections stopped between 57% and 70%." />
+      <figcaption>A paused download: each of its eight connections stopped at its own point and will carry on from there.</figcaption>
+    </figure>
+  </div>
+
+  <section class="paste wrap" aria-labelledby="paste-h">
+    <h2 class="head" id="paste-h">Paste a link.</h2>
+    <label class="paste-line" data-ui>
+      <span class="sr">A link to try</span>
+      <input id="link" type="text" spellcheck="false" autocomplete="off" value="releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso" />
+    </label>
+    <dl class="answer" id="answer" data-ui aria-live="polite">
+      <div><dt>What it is</dt><dd>A disc image (.iso) from releases.ubuntu.com</dd></div>
+      <div><dt>How Spool gets it</dt><dd>Eight connections at once, each saving its part as it arrives</dd></div>
+      <div><dt>If you pause</dt><dd>Each part carries on from where it stopped, even after a restart</dd></div>
+    </dl>
+    <p class="examples">Or try
+      <button type="button" data-link="www.youtube.com/watch?v=aqz-KE-bpKQ">a YouTube video</button>,
+      <button type="button" data-link="test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">a live stream</button>,
+      <button type="button" data-link="1fichier.com/?k3x9p2a7q1">a file host</button> or
+      <button type="button" data-link="podcasts.apple.com/episode/the-daily-commute-48.mp3">a podcast</button>.
+    </p>
+  </section>
+
+  <section class="stages wrap" id="how" aria-labelledby="how-h">
+    <h2 class="head" id="how-h">One click, then it's Spool's.</h2>
+    <div class="bar" data-ui data-rise>
+      <div class="s1"><strong>A click</strong><p>You download in Chrome or Edge as usual.</p></div>
+      <div class="s2"><strong>A few seconds</strong><p>Spool asks where, what quality, how many connections.</p></div>
+      <div class="s3"><strong>Most of the time</strong><p>Eight connections pull the file in parts, at full speed or at the limit you set.</p></div>
+      <div class="s4"><strong>A moment</strong><p>The parts join into one file in your folder.</p></div>
+    </div>
+  </section>
+
+  <div class="fields">
+    <section class="field f-orange" aria-labelledby="f1">
+      <p data-rise>Pause a download, quit Spool, restart the PC. Each of its connections carries on from the exact byte it reached.</p>
+      <h2 id="f1">Stops where you stop.</h2>
+    </section>
+    <section class="field f-dark flip" aria-labelledby="f2">
+      <p data-rise>Chrome and Edge hand every file to Spool. Hold Alt while you click to let the browser keep one, or switch a site off in the extension.</p>
+      <h2 id="f2">Catches every download.</h2>
+    </section>
+    <section class="field f-white" aria-labelledby="f3">
+      <p data-rise>If you can open a file in your browser, Spool can download it: your login for that site goes along with that one download, and is never stored.</p>
+      <h2 id="f3">Your login comes along.</h2>
+    </section>
+    <section class="field f-raised flip" aria-labelledby="f4">
+      <p data-rise>Each time it opens, Spool checks for a newer yt-dlp, the part that keeps up with video sites, and asks you first. Nothing installs by itself.</p>
+      <h2 id="f4">Asks before it updates.</h2>
+    </section>
+  </div>
+
+  <section class="wrap" aria-labelledby="win-h">
+    <div class="pair">
+      <div class="say">
+        <h2 class="head" id="win-h">Its own window.</h2>
+        <p data-rise>Every download gets one. Before anything starts it shows the name, the quality with real sizes, the folder, the link and the connections. Press Start and the same window shows the progress, or tuck it into the tray and keep working.</p>
+      </div>
+      <div class="show">
+        <figure data-rise><img src="img/confirm-window.png" width="480" height="720" loading="lazy" alt="The window before a download starts: file name, type and size, folder, link, eight connections, and Schedule or Start download." /><figcaption>Before: you decide.</figcaption></figure>
+        <figure data-rise><img src="img/download-window.png" width="480" height="720" loading="lazy" alt="The same window while paused at 64%, with eight connection bars stopped at different points." /><figcaption>After: every connection, live.</figcaption></figure>
+        <figure class="wide" data-rise><img src="img/player-bar.png" width="960" height="540" loading="lazy" alt="Spool's small bar at the top right of a paused film, with Download, Audio and the number of videos found on the page." /><figcaption>On any page with a video, a small bar offers Download and Audio. Frame from Big Buck Bunny, © Blender Foundation, <a href="https://commons.wikimedia.org/w/index.php?curid=3748497">CC BY 3.0</a>, cropped.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="faq wrap" aria-labelledby="faq-h">
+    <dl>
+      <div class="row"><h2 id="faq-h">Questions</h2></div>
+      <div class="row" data-rise><dt>Is it really free?</dt><dd>Yes. Spool is open source under the MIT licence, with no ads, no accounts and nothing to upgrade to.</dd></div>
+      <div class="row" data-rise><dt>Why does Windows warn me when I run the installer?</dt><dd>The installer isn't code-signed yet, so SmartScreen doesn't recognise it. Choose More info, then Run anyway. Every release is built from the public source by GitHub Actions, so you can check what you're running.</dd></div>
+      <div class="row" data-rise><dt>Which browsers does it work with?</dt><dd>Chrome, Edge and Brave on Windows. The extension is a separate step; the <a href="extension.html">guide</a> takes two minutes.</dd></div>
+      <div class="row" data-rise><dt>Can it get files from 1fichier or Rapidgator?</dt><dd>Yes, the free way: do the wait and the captcha in your browser as usual, and Spool takes the file over when it starts. Those sites' speed limits still apply.</dd></div>
+      <div class="row" data-rise><dt>Can it save Netflix or Disney+?</dt><dd>No. Videos protected with DRM can't be saved, by Spool or by anything else that plays by the rules.</dd></div>
+      <div class="row" data-rise><dt>What does Spool send anywhere?</dt><dd>Nothing about you. It talks to the sites you download from, and to GitHub to check for updates. The <a href="privacy.html">privacy policy</a> lists every connection it makes.</dd></div>
+    </dl>
+  </section>
+
+  <section class="choice" aria-labelledby="choice-h">
+    <h2 class="q" id="choice-h">Which half<span class="sr"> first?</span></h2>
+    <div class="mid">
+      <div class="two">
+        <a class="btn dark" href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe">Download for Windows</a>
+        <span>or</span>
+        <a class="btn light" href="extension.html">Add the extension</a>
+      </div>
+      <p>You'll want both: the app does the downloading, the extension hands it what your browser finds.</p>
+    </div>
+    <p class="q" aria-hidden="true">first?</p>
+  </section>
+
+  <footer class="footer">
+    <div class="top">
+      <div class="invite">
+        <h2>Spool is open source.</h2>
+        <a class="btn" href="https://github.com/ficcc/spool">View the code on GitHub</a>
+      </div>
+      <nav class="links" aria-label="More">
+        <a href="releases.html">Releases</a>
+        <a href="extension.html">Extension guide</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="https://github.com/ficcc/spool/issues">Report a problem</a>
+      </nav>
+    </div>
+    <div></div>
+    <div class="legal">
+      <span>MIT licence · © 2026 ficcc</span>
+      <span>Not affiliated with YouTube, Google, Microsoft or any site it downloads from.</span>
+    </div>
+    <div class="word" aria-hidden="true">Spool</div>
+  </footer>
+  <script src="site.js"></script>
+</body>
+</html>

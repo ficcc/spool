@@ -1,0 +1,46 @@
+<!doctype html>
+<!-- Source for the store images. Rebuild them with: node store/images/render.mjs -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #333; font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+  .slide { width: 1280px; height: 800px; background: #000; color: #fff; position: relative; overflow: hidden; display: grid; grid-template-columns: 420px 1fr; gap: 40px; padding: 64px; align-items: center; }
+  .slide h1 { font-size: 56px; line-height: 1; letter-spacing: -0.035em; font-weight: 700; }
+  .slide p { margin-top: 24px; font: 400 21px/1.45 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #b4b4b4; }
+  .slide img { display: block; border-radius: 12px; }
+  .mark { display: flex; align-items: center; gap: 10px; font: 600 20px "Segoe UI Variable Text", "Segoe UI", sans-serif; margin-bottom: 40px; }
+  .pair { display: flex; gap: 20px; justify-content: center; }
+  .pair img { height: 540px; }
+  .tile { width: 440px; height: 280px; background: #000; color: #fff; padding: 32px; display: grid; align-content: space-between; }
+  .tile b { font-size: 64px; letter-spacing: -0.045em; line-height: 1; }
+  .tile span { display: block; margin-top: 14px; font: 400 18px/1.35 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #b4b4b4; max-width: 30ch; }
+  .marquee { width: 1400px; height: 560px; background: #000; color: #fff; display: grid; grid-template-columns: 1fr 760px; align-items: center; padding: 0 72px; gap: 48px; overflow: hidden; }
+  .marquee b { font-size: 96px; letter-spacing: -0.045em; line-height: 1; display: block; }
+  .marquee span { display: block; margin-top: 20px; font: 400 24px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #b4b4b4; max-width: 24ch; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="m" viewBox="0 0 16 16"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></symbol></defs></svg>
+
+<section class="slide" id="shot-1">
+  <div><div class="mark"><svg width="28" height="28"><use href="#m"/></svg>Spool</div><h1>Download the video on any page.</h1><p>A small bar sits on the player. Download saves the video, Audio saves only the sound.</p></div>
+  <img src="../../site/img/player-bar.png" width="720" alt="" />
+</section>
+
+<section class="slide" id="shot-2">
+  <div><div class="mark"><svg width="28" height="28"><use href="#m"/></svg>Spool</div><h1>Catches your browser's downloads.</h1><p>Files you download go to Spool for Windows: eight connections at once, pause and resume, even after a restart. Hold Alt to let the browser keep one.</p></div>
+  <img src="../../site/img/main-window.png" width="760" alt="" />
+</section>
+
+<section class="slide" id="shot-3">
+  <div><div class="mark"><svg width="28" height="28"><use href="#m"/></svg>Spool</div><h1>You decide before it starts.</h1><p>Every download shows its name, folder, size and connections first, then its progress in the same window.</p></div>
+  <div class="pair"><img src="../../site/img/confirm-window.png" alt="" /><img src="../../site/img/download-window.png" alt="" /></div>
+</section>
+
+<div class="tile" id="tile"><svg width="44" height="44"><use href="#m"/></svg><div><b>Spool</b><span>Catches downloads and videos, and hands them to a real download manager.</span></div></div>
+
+<div class="marquee" id="marquee"><div><b>Spool</b><span>Your browser's downloads, eight connections at once.</span></div><img src="../../site/img/main-window.png" width="760" alt="" /></div>
+</body>
+</html>

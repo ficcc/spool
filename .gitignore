@@ -1,0 +1,15 @@
+# dependencies and builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.tsbuildinfo
+
+# local working files
+.taste-skill/
+.impeccable/
+*.log
+
+# the old Node.js YouTube helper from the first prototype (replaced by the app itself)
+native-host/
+release/
