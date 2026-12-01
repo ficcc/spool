@@ -46,8 +46,11 @@
   </header>
   <div class="shot-band">
     <figure class="shutter" data-shutter>
-      <img src="img/main-window.png" width="1320" height="820" alt="Spool's main window: a list of downloads, with a paused 5.7 GB Ubuntu disc image selected and its eight connections stopped between 57% and 70%." />
-      <figcaption>A paused download: each of its eight connections stopped at its own point and will carry on from there.</figcaption>
+      <div class="reel">
+        <video class="reel-loop" src="video/pause-and-carry-on.mp4" poster="img/film-poster.jpg" width="1600" height="900" muted loop playsinline autoplay preload="metadata" aria-label="A download of a 5.7 GB Ubuntu disc image pauses at 64%, each of its eight connections stopped at its own point, then carries on to 100% and is saved."></video>
+        <a class="film-btn" href="https://www.youtube.com/watch?v=MgzPBrv8b9g" data-youtube="MgzPBrv8b9g" aria-label="Watch the whole film, one minute with sound, from YouTube"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.2v9.6L12.8 8z" fill="currentColor"/></svg>Watch<span class="long"> the film</span> · 1:00</a>
+      </div>
+      <figcaption>A paused download: each of its eight connections stopped at its own point, and carries on from there.</figcaption>
     </figure>
   </div>
   <section class="paste wrap" aria-labelledby="paste-h">
@@ -77,17 +80,6 @@
       <div class="s4"><strong>A moment</strong><p>The parts join into one file in your folder.</p></div>
     </div>
   </section>
-  <section class="film wrap" aria-labelledby="film-h">
-    <h2 class="head" id="film-h">A minute of it.</h2>
-    <figure data-rise>
-      <a class="film-play" href="https://www.youtube.com/watch?v=MgzPBrv8b9g" data-youtube="MgzPBrv8b9g" aria-label="Play the Spool film, one minute with music, from YouTube">
-        <img src="img/film-poster.jpg" width="1600" height="900" loading="lazy" alt="A frame from the film: a paused download at 64%, its eight connections stopped at their own points, beside the words Stops where you stop." />
-        <span class="film-btn" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5 3.2v9.6L12.8 8z" fill="currentColor"/></svg>Play · 1:00</span>
-      </a>
-      <figcaption>Sound on: the music pauses when the download does, and picks up where it stopped. The film plays from YouTube, and nothing loads from YouTube until you press play.</figcaption>
-    </figure>
-  </section>
-
   <div class="fields">
     <section class="field f-orange" aria-labelledby="f1">
       <p data-rise>Pause a download, quit Spool, restart the PC. Each of its connections carries on from the exact byte it reached.</p>

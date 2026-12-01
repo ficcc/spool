@@ -25,7 +25,18 @@ if (lanes.length) {
   }
 }
 
-// ---- the film: nothing loads from YouTube until it's asked for; then the player takes the poster's place ----
+// ---- the reel: a silent cut from the film, served from this site; it plays only while it's on screen,
+//      and not at all for people who ask for less motion ----
+document.querySelectorAll('.reel-loop').forEach((v) => {
+  if (reduce) {
+    v.removeAttribute('autoplay');
+    v.pause();
+    return;
+  }
+  new IntersectionObserver(([e]) => (e.isIntersecting ? v.play().catch(() => {}) : v.pause()), { threshold: 0.2 }).observe(v);
+});
+
+// ---- the film: nothing loads from YouTube until it's asked for; then the player takes the reel's place ----
 document.querySelectorAll('[data-youtube]').forEach((a) =>
   a.addEventListener('click', (e) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; // a new tab goes to YouTube itself
@@ -36,7 +47,7 @@ document.querySelectorAll('[data-youtube]').forEach((a) =>
     frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
     frame.allowFullscreen = true;
     frame.referrerPolicy = 'strict-origin-when-cross-origin';
-    a.replaceWith(frame);
+    (a.closest('.reel') || a).replaceChildren(frame);
     frame.focus();
   }),
 );
