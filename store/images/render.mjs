@@ -20,6 +20,7 @@ const shots = [
   ['shot-3', 'screenshot-3-download-window.png'],
   ['tile', 'promo-small-440x280.png'],
   ['marquee', 'promo-marquee-1400x560.png'],
+  ['og', '../../site/img/social-card.png'],
 ];
 for (const [id, file] of shots) {
   const el = await page.$('#' + id);
