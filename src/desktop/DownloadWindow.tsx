@@ -200,12 +200,13 @@ export function DownloadWindow({ id }: { id: string }) {
           </div>
         )}
         {job.probe === 'failed' && !needsSetup && (
-          <div className="errbox">
-            {job.probeError}
-            {job.needsUpdate && (
+          // Not being able to list the qualities doesn't stop the download: say so quietly.
+          <div className="notebox">
+            <b>Couldn't list the qualities for this page.</b> {job.probeError} Start download still tries, at the best quality.
+            {job.needsUpdate && tools?.updateAvailable && (
               <div className="buttons" style={{ marginTop: 10 }}>
                 <span style={{ color: 'var(--muted)', fontSize: 13 }} className="num">
-                  {tools?.latestYtdlp ? `yt-dlp ${tools.latestYtdlp} is available.` : ''}
+                  yt-dlp {tools.latestYtdlp} is out, and a newer version often fixes this.
                 </span>
                 <span className="spacer" />
                 <button className="btn primary" disabled={busy} onClick={() => { setBusy(true); void api.updateTools().then(() => api.reprobe(id)).finally(() => setBusy(false)); }}>
@@ -233,7 +234,7 @@ export function DownloadWindow({ id }: { id: string }) {
         </div>
 
         <div className="field">
-          <span className="label">{job.options.length > 1 || probing ? 'Quality' : 'File'}</span>
+          <span className="label">{job.options.length !== 1 || probing ? 'Quality' : 'File'}</span>
           <div className="qual num" role="radiogroup" aria-label="Quality">
             {probing && job.options.length === 0 ? (
               <>
@@ -241,6 +242,13 @@ export function DownloadWindow({ id }: { id: string }) {
                 <div className="skeleton" />
                 <div className="phase">Looking at the link for the qualities on offer…</div>
               </>
+            ) : job.options.length === 0 ? (
+              // nothing could be listed: the download asks for the best the page offers
+              <div className="opt" aria-checked="true" role="radio">
+                <span className="r" />
+                <span>{job.mode === 'audio' ? 'Best audio available' : 'Best quality available'}</span>
+                <span className="sz" />
+              </div>
             ) : (
               job.options.map((o) => (
                 <button
@@ -502,7 +510,7 @@ export function DownloadWindow({ id }: { id: string }) {
       {job.status === 'error' && (
         <div className="errbox">
           {job.error}
-          {job.needsUpdate && !askRetry && (
+          {job.needsUpdate && tools?.updateAvailable && !askRetry && (
             <div className="buttons" style={{ marginTop: 10 }}>
               <button className="btn primary" onClick={() => setAskRetry(true)}>
                 Update yt-dlp and retry…
@@ -591,7 +599,7 @@ export function DownloadWindow({ id }: { id: string }) {
             Start now
           </button>
         )}
-        {(job.status === 'cancelled' || (job.status === 'error' && !job.needsUpdate)) && (
+        {(job.status === 'cancelled' || (job.status === 'error' && !(job.needsUpdate && tools?.updateAvailable))) && (
           <button className="btn primary" onClick={() => void api.resume(id)}>
             {job.status === 'cancelled' ? 'Start again' : 'Retry'}
           </button>

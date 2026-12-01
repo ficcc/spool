@@ -5,6 +5,9 @@ Each release's notes are taken from its section here by the release workflow.
 ## 1.0.1
 
 - Clear finished: one button above the downloads list takes saved, failed and cancelled downloads off the list. The files stay in your folder.
+- Pages that refuse requests without knowing where they came from (error 403) now show their qualities: the first look at a link sends the same page address, browser identity and login as the download itself.
+- When the qualities still can't be listed, the window says so in a quiet note and Start download tries the best quality, instead of a red error.
+- Spool only suggests updating yt-dlp when a newer version really exists.
 
 ## 1.0.0
 

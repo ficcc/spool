@@ -259,7 +259,7 @@ async fn run_probe(c: &Arc<Core>, id: &str) {
             });
             return;
         }
-        match probe::video(&c.tools, &job.url, &job.cookies, &job.audio_format, id).await {
+        match probe::video(&c.tools, &job.url, &job.cookies, &job.audio_format, id, &job.page_url, &job.user_agent, job.format == "YOUTUBE").await {
             Ok(info) => c.jobs.update(id, |j| {
                 if !info.title.is_empty() {
                     j.title = info.title.clone();

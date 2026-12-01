@@ -43,7 +43,7 @@ pub fn friendly(text: &str) -> YtError {
     let (message, upd) = if t == "paused" || t == "cancelled" {
         (text.to_string(), false)
     } else if t.contains("not a bot") || t.contains("sign in to confirm") {
-        ("YouTube asked to confirm you are not a bot. Wait a while, or update yt-dlp and try again.".to_string(), true)
+        ("YouTube asked to confirm you are not a bot. Wait a while and try again.".to_string(), true)
     } else if t.contains("private video") {
         ("This video is private.".into(), false)
     } else if t.contains("members-only") || t.contains("join this channel") {
@@ -55,9 +55,9 @@ pub fn friendly(text: &str) -> YtError {
     } else if t.contains("drm") {
         ("This video is DRM-protected, so it cannot be saved.".into(), false)
     } else if t.contains("http error 403") || t.contains("forbidden") {
-        ("The site refused the download (error 403). A newer yt-dlp usually fixes this.".into(), true)
+        ("The site refused the request (error 403).".into(), true)
     } else if t.contains("requested format is not available") || t.contains("signature") || t.contains("nsig") || t.contains("no video formats") {
-        ("No downloadable version was offered. A newer yt-dlp usually fixes this.".into(), true)
+        ("No downloadable version was offered.".into(), true)
     } else {
         let clean = text.trim_start_matches("ERROR:").trim();
         let clean = match clean.find("]: ") {

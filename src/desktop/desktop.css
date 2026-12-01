@@ -291,3 +291,7 @@ table.list { width: 100%; border-collapse: collapse; }
 .filetile.big span { font-size: 12px; font-weight: 600; color: var(--faint); letter-spacing: .02em; }
 .btn svg { flex: none; }
 .saved .tick svg { color: var(--positive); }
+
+/* a quiet note: something worth knowing that doesn't stop you */
+.notebox { background: var(--surface); color: var(--muted); border-radius: 14px; padding: 14px 16px; margin-top: 16px; font-size: 13px; line-height: 19px; }
+.notebox b { color: #fff; font-weight: 600; }

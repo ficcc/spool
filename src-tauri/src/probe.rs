@@ -87,9 +87,20 @@ pub fn options_from(info: &Value, audio_format: &str) -> Vec<FormatOption> {
     opts
 }
 
-pub async fn video(tools: &Tools, url: &str, cookies: &[Cookie], audio_format: &str, job_id: &str) -> Result<VideoInfo> {
+/// Reads the page's title and qualities. It sends what the download itself will send (the page it
+/// came from, the browser's identity and its login for the site), so a site that lets the download
+/// through doesn't refuse this look first.
+pub async fn video(tools: &Tools, url: &str, cookies: &[Cookie], audio_format: &str, job_id: &str, referer: &str, user_agent: &str, is_youtube: bool) -> Result<VideoInfo> {
     let mut args = base_args(tools);
     args.extend(["-J".into(), "--no-warnings".into()]);
+    if !is_youtube {
+        if !referer.is_empty() {
+            args.extend(["--referer".into(), referer.to_string()]);
+        }
+        if !user_agent.is_empty() {
+            args.extend(["--user-agent".into(), user_agent.to_string()]);
+        }
+    }
     let work = work_dir(job_id);
     let cookie_file = work.join("probe-cookies.txt");
     if !cookies.is_empty() {

@@ -161,7 +161,8 @@ export function MainWindow() {
     if (isRunning(j)) return { label: 'Pause', run: () => void api.pause(j.id) };
     if (j.status === 'paused') return { label: 'Resume', due: true, run: () => void api.resume(j.id) };
     if (j.status === 'scheduled') return { label: 'Edit time', run: () => void api.openWindow(j.id) };
-    if (j.status === 'error' && j.needsUpdate) return { label: 'Update & retry', due: true, run: () => setConfirmRetry(j) };
+    // offered only when a newer yt-dlp really exists; otherwise a failed download gets a plain Retry
+    if (j.status === 'error' && j.needsUpdate && tools?.updateAvailable) return { label: 'Update & retry', due: true, run: () => setConfirmRetry(j) };
     if (j.status === 'error' || j.status === 'cancelled') return { label: 'Retry', due: j.status === 'error', run: () => void api.resume(j.id) };
     if (kindOf(j) === 'file') return { label: 'Open', run: () => void api.open(j.id) };
     return { label: 'Play', run: () => void api.open(j.id) };
@@ -443,7 +444,7 @@ export function MainWindow() {
                       </>
                     )}
                   </div>
-                  {view !== 'tabs' && sel && <Rail job={sel} onRetryUpdate={() => setConfirmRetry(sel)} />}
+                  {view !== 'tabs' && sel && <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />}
                 </div>
               </>
             )}
@@ -594,7 +595,7 @@ function TimeCell({ job: j }: { job: Job }) {
   return <span className="lo">Saved {new Date(j.finishedAt || j.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>;
 }
 
-function Rail({ job: j, onRetryUpdate }: { job: Job; onRetryUpdate: () => void }) {
+function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: boolean; onRetryUpdate: () => void }) {
   const kind = kindOf(j);
   const opt = j.options.find((o) => o.id === j.optionId);
   const pct = j.size ? Math.min(1, j.downloaded / j.size) : j.status === 'done' ? 1 : 0;
@@ -651,7 +652,7 @@ function Rail({ job: j, onRetryUpdate }: { job: Job; onRetryUpdate: () => void }
           <button className="btn" onClick={() => void api.pause(j.id)}>
             Pause
           </button>
-        ) : j.status === 'paused' || (j.status === 'error' && !j.needsUpdate) || j.status === 'cancelled' ? (
+        ) : j.status === 'paused' || (j.status === 'error' && !(j.needsUpdate && updateReady)) || j.status === 'cancelled' ? (
           <button className="btn" onClick={() => void api.resume(j.id)}>
             {j.status === 'paused' ? 'Resume' : 'Retry'}
           </button>
