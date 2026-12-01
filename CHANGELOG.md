@@ -2,6 +2,16 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## 1.0.2
+
+Spool for macOS and Linux.
+
+- **macOS** (Apple silicon and Intel, macOS 10.15 or later): `Spool.dmg`. The app isn't signed by Apple yet, so the first time, right-click it in Applications and choose Open.
+- **Linux** (64-bit Intel or AMD): `Spool.deb` for Debian and Ubuntu, or `Spool.AppImage` for other distributions.
+- The browser extension works with Chrome, Edge, Brave and Chromium on all three systems.
+- The macOS and Linux versions are new and have had less testing than the Windows one. If something doesn't work, please [open an issue](https://github.com/ficcc/spool/issues).
+- Windows: no changes beyond the version number.
+
 ## 1.0.1
 
 - Clear finished: one button above the downloads list takes saved, failed and cancelled downloads off the list. The files stay in your folder.

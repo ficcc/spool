@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Spool",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAz1vN7NXnRis6s5BcDK5VOlxzbHTt+qOOjsJ5Lo92UFXr4B+/ppK+wODYj0Io6Eo87NAo2grLWiA6tzHr+TxO5kxNy1an5AUH9nydSMQVEJZFKtIbDL5fP5LAm3JZVX0LyUFNR9xVdYxLkFvXVLm4AEp5cA8lWaXbZtlWAsjMch794N2/NFRdMY3mJpK6Knb3bMasTifuNHRad5FJkJeWfvPFSNEMpL0Yz3cXqLdjxggl7iA5+kZsIOwlPO8qYduEZHcXyXJ+dyWfgQycGtsGl9/0Inq2NVQK2ha932b2MSS4iGqCGS9yLhr4F5rSYVJhDBZOuqpLIYc5P0oJhT/7kQIDAQAB",
   "minimum_chrome_version": "116",
   "description": "Spots videos and catches file downloads in Chrome and Edge, and hands them to the Spool download manager for Windows.",
