@@ -5,30 +5,44 @@ it has no `key` in its manifest (the store gives the extension its own ID) and i
 which the Chrome Web Store doesn't allow extensions to download from. Spool for Windows still
 downloads YouTube links pasted into the app.
 
+## The signing key
+
+The extension's private key is `spool-extension-key.pem`, kept **outside** the repository (on the
+maintainer's PC in `Documents\Spool private keys`). Its extension ID is `dbfballmknbkpfeikhfgegihmgffhcep`,
+which Spool for Windows already trusts. Back the key up somewhere safe and private; never commit it,
+attach it to a release or share it. `*.pem` is in `.gitignore`.
+
 ## Before you start
 
-1. Build the package: `node scripts/package-extension.mjs`. Upload `release/spool-extension-<version>-store.zip`
-   (each GitHub release has it too).
-2. Publish the website first: the stores check that the privacy policy link opens.
+1. Publish the website first: the stores check that the privacy policy link opens.
    Privacy policy: `https://ficcc.github.io/spool/privacy.html`
+2. Build the packages, pointing at the key:
+   `node scripts/package-extension.mjs --key "C:\Users\<you>\Documents\Spool private keys\spool-extension-key.pem"`
 
-## The order that works
+## Chrome Web Store: the first upload keeps the ID
 
-The extension talks to Spool for Windows, and the app only answers extension IDs it knows. A store
-gives the extension a new ID on the first upload, so:
+The extension talks to Spool for Windows, and the app only answers extension IDs it knows. Uploading
+the key with the first version makes the store keep the same ID, so the store version works with the
+app straight away:
 
-1. Upload the package as a **draft** (don't submit yet). The dashboard now shows the item's ID
-   (32 letters, like `abcdefghijklmnopabcdefghijklmnop`).
-2. Add that ID to `EXTENSION_IDS` in `src-tauri/src/register.rs`, then release a new version of the
-   app. Do the same with the Edge Add-ons ID.
-3. Submit the extension for review.
+1. **First upload only:** upload `release/spool-extension-<version>-store-with-key.zip`. It is the store
+   package with `key.pem` in its root. Never publish this zip anywhere else.
+2. Check the item's ID in the dashboard. It should be `dbfballmknbkpfeikhfgegihmgffhcep`. If it's
+   different, add the new ID to `EXTENSION_IDS` in `src-tauri/src/register.rs` and release the app
+   before you submit.
+3. **Every later update:** upload the plain `release/spool-extension-<version>-store.zip` (each GitHub
+   release has it too). The key isn't needed again.
 
-Until step 2 ships, the store version installs fine but says Spool isn't installed, and saves plain
-videos through the browser itself.
+## Edge Add-ons: a new ID
+
+Edge Add-ons ignores `key.pem` and gives the extension its own ID. Upload the plain store zip as a
+**draft**, add the ID the dashboard shows to `EXTENSION_IDS` in `src-tauri/src/register.rs`, release
+the app, then submit. Until that app version ships, the Edge store version installs fine but says
+Spool isn't installed, and saves plain videos through the browser itself.
 
 ## Chrome Web Store
 
-Developer dashboard: https://chrome.google.com/webstore/devconsole
+Developer dashboard: https://chrome.google.com/webstore/devconsole (upload the with-key zip the first time, see above)
 
 ### Store listing
 

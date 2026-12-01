@@ -4,9 +4,12 @@
 //                                         the one Spool for Windows trusts
 //   spool-extension-<version>-store.zip   for the Chrome Web Store and Edge Add-ons: no `key` (the
 //                                         store assigns the ID), and the store switch on (no YouTube)
-// Run: node scripts/package-extension.mjs
+//   spool-extension-<version>-store-with-key.zip   only with --key <file.pem>: the store package plus
+//                                         key.pem, for the FIRST Chrome Web Store upload, so the store keeps
+//                                         the same extension ID. Never put this one on GitHub.
+// Run: node scripts/package-extension.mjs [--key "C:\path\to\spool-extension-key.pem"]
 import { readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 
@@ -24,8 +27,9 @@ async function files(dir) {
   return list;
 }
 
-async function pack(name, { store }) {
+async function pack(name, { store, keyFile }) {
   const zip = new JSZip();
+  if (keyFile) zip.file('key.pem', await readFile(keyFile));
   for (const file of await files(src)) {
     const path = relative(src, file).split(sep).join('/');
     let data = await readFile(file);
@@ -48,3 +52,12 @@ const { version } = JSON.parse(await readFile(join(src, 'manifest.json'), 'utf8'
 await mkdir(out, { recursive: true });
 await pack(`spool-extension-${version}.zip`, { store: false });
 await pack(`spool-extension-${version}-store.zip`, { store: true });
+
+const keyArg = process.argv.indexOf('--key');
+if (keyArg > 0) {
+  const keyFile = resolve(process.argv[keyArg + 1] || '');
+  // the private key must never sit inside the repository, where it could be committed
+  if (!relative(root, keyFile).startsWith('..')) throw new Error('Keep the private key outside the repository folder.');
+  await pack(`spool-extension-${version}-store-with-key.zip`, { store: true, keyFile });
+  console.log('  (the with-key package is for your first Chrome Web Store upload only; never publish it)');
+}

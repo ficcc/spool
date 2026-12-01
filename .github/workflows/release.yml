@@ -40,6 +40,21 @@ jobs:
       - name: Versions match the tag
         run: node scripts/check-version.mjs ${{ env.TAG }}
 
+      # Tauri CLI 2.13.0 checks nsis-3.13.zip against an older checksum, but the zip was re-packed
+      # upstream with identical files (compared file by file on 2026-12-01). Fetch it here, check it
+      # against the new zip's checksum, and put it where Tauri looks, so Tauri skips its own download.
+      - name: NSIS for the installer
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'nsis-3.13.zip'
+          Invoke-WebRequest https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne 'BA63DFFC4410EE89193E1CB5A41989991BD77C61068DA17E3156D136B7B0B3D8') { throw "nsis-3.13.zip changed again ($hash): compare it before trusting it" }
+          Expand-Archive $zip (Join-Path $env:RUNNER_TEMP 'nsis')
+          $tauri = Join-Path $env:LOCALAPPDATA 'tauri'
+          New-Item -ItemType Directory -Force $tauri | Out-Null
+          Move-Item (Join-Path $env:RUNNER_TEMP 'nsis/nsis-3.13') (Join-Path $tauri 'NSIS-3.13')
+
       - name: Build the app and installer
         run: npx tauri build
 
@@ -50,11 +65,15 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ env.TAG }}".TrimStart('v')
+          # exactly the files to publish go in release/publish (nothing else in release/ is attached)
+          $pub = New-Item -ItemType Directory -Force release/publish
           $setup = "src-tauri/target/release/bundle/nsis/Spool_${v}_x64-setup.exe"
-          Copy-Item $setup "release/Spool_${v}_x64-setup.exe"
-          # a fixed name too, so "latest/download/Spool-setup.exe" always works
-          Copy-Item $setup "release/Spool-setup.exe"
-          Copy-Item "release/spool-extension-${v}.zip" "release/spool-extension.zip"
+          Copy-Item $setup "$pub/Spool_${v}_x64-setup.exe"
+          # fixed names too, so "latest/download/Spool-setup.exe" and "spool-extension.zip" always work
+          Copy-Item $setup "$pub/Spool-setup.exe"
+          Copy-Item "release/spool-extension-${v}.zip" "$pub/spool-extension-${v}.zip"
+          Copy-Item "release/spool-extension-${v}.zip" "$pub/spool-extension.zip"
+          Copy-Item "release/spool-extension-${v}-store.zip" "$pub/spool-extension-${v}-store.zip"
           # this version's notes, from its section of CHANGELOG.md
           $log = Get-Content CHANGELOG.md -Raw
           $m = [regex]::Match($log, "(?ms)^## $([regex]::Escape($v))\s*$(.*?)(?=^## |\z)")
@@ -68,8 +87,4 @@ jobs:
           name: Spool ${{ env.TAG }}
           body_path: release/notes.md
           draft: true
-          files: |
-            release/Spool_*_x64-setup.exe
-            release/Spool-setup.exe
-            release/spool-extension.zip
-            release/spool-extension-*.zip
+          files: release/publish/*

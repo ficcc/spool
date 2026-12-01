@@ -9,8 +9,8 @@ pub const HOST_NAME: &str = "com.streampulse.app";
 /// The extension IDs allowed to talk to the app: the GitHub download (fixed by the `key` in its
 /// manifest), then the store listings, whose IDs the stores assign on first upload.
 pub const EXTENSION_IDS: &[&str] = &[
-    "ebockjddjahakknieheamiklodghfdjn", // GitHub release (load unpacked)
-    // "<chrome web store id>",         // add after the first upload, then rebuild the app
+    "dbfballmknbkpfeikhfgegihmgffhcep", // the GitHub download and the Chrome Web Store (key.pem on first upload keeps this ID)
+    "ebockjddjahakknieheamiklodghfdjn", // test builds before 1.0.0
     // "<edge add-ons id>",
 ];
 

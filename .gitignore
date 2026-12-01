@@ -13,3 +13,6 @@ src-tauri/gen/
 # the old Node.js YouTube helper from the first prototype (replaced by the app itself)
 native-host/
 release/
+
+# signing keys never go in the repository
+*.pem
