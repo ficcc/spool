@@ -621,14 +621,52 @@
     safeSendMessage({ type: 'REPORT_PAGE_VIDEO', url, title: instagramTitle(url), replace, format: 'PAGE', site: 'Instagram' });
   }
 
+  // Stories: yt-dlp can't download them at the moment (Instagram's stories API it relies on
+  // answers with an error), so the story's own file is listed instead. instagram-hook.js, running
+  // in the page, passes on the media items Instagram's app receives; a story's address ends with
+  // its media id, which picks the item.
+  const instagramMedia = new Map(); // media id -> { url, width, height, username }
+
+  window.addEventListener('message', (event) => {
+    if (!isInstagramHost || self.SPOOL_STORE_BUILD) return;
+    if (event.source !== window || !event.data || event.data.source !== 'SPOOL_INSTAGRAM_HOOK' || event.data.type !== 'MEDIA') return;
+    for (const m of Array.isArray(event.data.items) ? event.data.items : []) {
+      if (m && typeof m.id === 'string' && /^\d+$/.test(m.id) && typeof m.url === 'string' && /^https:/i.test(m.url)) {
+        instagramMedia.set(m.id, m);
+      }
+    }
+    lastInstagramKey = null; // look again: the story on screen may have just arrived
+    checkInstagram();
+  });
+
+  function storyId(url) {
+    return (url.match(/\/stories\/[^/]+\/(\d+)\//) || [])[1] || '';
+  }
+
   // A post, reel or story page: listed once it shows a video (photo posts have none).
   function checkInstagram() {
     const url = instagramUrl(location.href);
     const hasVideo = Boolean(url && document.querySelector('video'));
-    const key = `${url}|${hasVideo}`;
+    const id = storyId(url);
+    const file = id ? instagramMedia.get(id) : null;
+    const key = `${url}|${hasVideo}|${file ? file.url : ''}`;
     if (key === lastInstagramKey) return;
     lastInstagramKey = key;
-    if (url && hasVideo) reportInstagram(url, true);
+    if (file) {
+      // The story's whole file (picture and sound), downloaded like any other file.
+      safeSendMessage({
+        type: 'REPORT_PAGE_VIDEO',
+        url: file.url,
+        pageUrl: url,
+        title: file.username ? `Story by ${file.username}` : 'Instagram story',
+        resolution: file.width && file.height ? `${file.width}×${file.height}` : '',
+        replace: true,
+        format: 'MP4',
+        site: 'Instagram',
+      });
+    } else if (url && hasVideo) {
+      reportInstagram(url, true);
+    }
   }
 
   // The feed: a video that starts playing is listed by its post's own link, found in the post

@@ -1209,11 +1209,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     // told us which video it shows. Spool downloads it from that page link with yt-dlp.
     const tabId = sender.tab?.id;
     if (tabId == null || STORE_BUILD) return;
-    const format = msg.format === 'PAGE' ? 'PAGE' : 'YOUTUBE';
+    // PAGE: a page link for yt-dlp. MP4: a whole file the page itself found (Instagram stories).
+    const format = msg.format === 'PAGE' || msg.format === 'MP4' ? msg.format : 'YOUTUBE';
     void (async () => {
       if (msg.replace) {
+        // The page now shows another video: drop what it reported before (for a site, everything
+        // listed for that site, so a story's file replaces its page link and the story before).
         const list = await getStoredStreams(tabId);
-        const kept = list.filter((s) => s.format !== format || s.url === msg.url);
+        const kept = list.filter((s) => (msg.site ? s.site !== msg.site : s.format !== format) || s.url === msg.url);
         if (kept.length !== list.length) {
           list.length = 0;
           list.push(...kept);
@@ -1224,8 +1227,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         await upsertStream(tabId, {
           url: msg.url,
           title: msg.title || '',
-          pageUrl: msg.url,
+          pageUrl: msg.pageUrl || msg.url,
           format,
+          resolution: msg.resolution || '',
           thumbnail: msg.thumbnail || '',
           site: msg.site || '',
         });

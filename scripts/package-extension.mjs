@@ -32,10 +32,13 @@ async function pack(name, { store, keyFile }) {
   if (keyFile) zip.file('key.pem', await readFile(keyFile));
   for (const file of await files(src)) {
     const path = relative(src, file).split(sep).join('/');
+    // The store build leaves Instagram off (as it does YouTube), so it carries no Instagram page script.
+    if (store && path === 'instagram-hook.js') continue;
     let data = await readFile(file);
     if (path === 'manifest.json') {
       const manifest = JSON.parse(data.toString('utf8'));
       if (store) delete manifest.key;
+      if (store) manifest.content_scripts = manifest.content_scripts.filter((c) => !c.js.includes('instagram-hook.js'));
       data = Buffer.from(JSON.stringify(manifest, null, 2) + '\n');
     }
     if (path === 'config.js' && store) {
