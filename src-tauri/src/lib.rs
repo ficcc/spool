@@ -2,6 +2,7 @@ pub mod core;
 mod engine_http;
 mod engine_ytdlp;
 pub mod ext;
+mod grab;
 pub mod host;
 mod jobs;
 mod probe;
@@ -20,11 +21,29 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+/// Brings a window in front of the browser. Windows doesn't let an app in the background take
+/// the focus, so the window goes on top for a moment (which it does allow) and then back to
+/// normal, unless the person had pinned it on top.
+pub fn bring_forward(w: &tauri::WebviewWindow) {
+    let _ = w.show();
+    let _ = w.unminimize();
+    let pinned = w.is_always_on_top().unwrap_or(false);
+    if !pinned {
+        let _ = w.set_always_on_top(true);
+    }
+    let _ = w.set_focus();
+    if !pinned {
+        let w2 = w.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let _ = w2.set_always_on_top(false);
+        });
+    }
+}
+
 pub fn show_main_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        bring_forward(&w);
     }
 }
 
@@ -32,9 +51,7 @@ pub fn show_main_window(app: &AppHandle) {
 pub fn open_download_window(app: &AppHandle, job_id: &str) {
     let label = format!("dl-{job_id}");
     if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        bring_forward(&w);
         return;
     }
     let app2 = app.clone();
@@ -50,7 +67,33 @@ pub fn open_download_window(app: &AppHandle, job_id: &str) {
             .resizable(true)
             .center()
             .focused(true);
-        let _ = with_title_bar(builder).build();
+        if let Ok(w) = with_title_bar(builder).build() {
+            bring_forward(&w);
+        }
+    });
+}
+
+/// The "Grab links" window for a list of files the extension found on a page.
+pub fn open_grab_window(app: &AppHandle, grab_id: &str) {
+    let label = format!("grab-{grab_id}");
+    if let Some(w) = app.get_webview_window(&label) {
+        bring_forward(&w);
+        return;
+    }
+    let app2 = app.clone();
+    let id = grab_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let url = WebviewUrl::App(format!("index.html#/grab/{id}").into());
+        let builder = WebviewWindowBuilder::new(&app2, &label, url)
+            .title("Spool · Grab links")
+            .inner_size(1120.0, 760.0)
+            .min_inner_size(760.0, 520.0)
+            .resizable(true)
+            .center()
+            .focused(true);
+        if let Ok(w) = with_title_bar(builder).build() {
+            bring_forward(&w);
+        }
     });
 }
 
@@ -203,6 +246,39 @@ async fn request_download(request: StartRequest) -> Result<String, String> {
 #[tauri::command]
 fn confirm_download(id: String, request: ConfirmRequest) -> Result<(), String> {
     core::confirm(&id, request)
+}
+
+#[tauri::command]
+fn get_grab(id: String) -> Option<grab::GrabSession> {
+    grab::get(&id)
+}
+
+#[tauri::command]
+fn grab_download(app: AppHandle, id: String, request: grab::GrabDownload) -> Result<usize, String> {
+    let n = grab::download(&id, request)?;
+    // The picked files are in the Downloads list now: show it, and close the picker.
+    show_main_window(&app);
+    let _ = app.emit_to("main", "show-view", "active");
+    if let Some(w) = app.get_webview_window(&format!("grab-{id}")) {
+        let _ = w.close();
+    }
+    Ok(n)
+}
+
+/// "Grab links" on a tab in the main window: the extension lists that page's files and Spool
+/// opens its Grab links window (or the extension says why it couldn't: "grab-failed").
+#[tauri::command]
+fn grab_tab(tab_id: i64) -> Result<(), String> {
+    if !core().hub.connected() {
+        return Err("The browser extension isn't connected.".into());
+    }
+    core().hub.broadcast(&serde_json::json!({ "type": "grab_tab", "tabId": tab_id }));
+    Ok(())
+}
+
+#[tauri::command]
+fn start_now(id: String) {
+    core::start_now(&id);
 }
 
 #[tauri::command]
@@ -449,6 +525,12 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            // Closing a "Grab links" window forgets its list (and the cookies that came with it).
+            if let WindowEvent::Destroyed = event {
+                if let Some(id) = window.label().strip_prefix("grab-") {
+                    grab::close(id);
+                }
+            }
             // Closing a download window before pressing Start means "never mind".
             if let WindowEvent::Destroyed = event {
                 if let Some(id) = window.label().strip_prefix("dl-") {
@@ -491,7 +573,11 @@ pub fn run() {
             get_settings,
             set_settings,
             show_in_main,
-            app_info
+            app_info,
+            get_grab,
+            grab_download,
+            grab_tab,
+            start_now
         ])
         .build(tauri::generate_context!())
         .expect("error while running Spool")

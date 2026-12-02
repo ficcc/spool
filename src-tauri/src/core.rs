@@ -58,6 +58,12 @@ pub struct StartRequest {
     pub handover: bool,
     /// Force (true) or skip (false) the confirm window; None = the person's setting.
     pub confirm: Option<bool>,
+    /// Picked in a "Grab links" window: the grab's id, how many of it run at once, where it
+    /// saves and the file's type. Such a download joins the line ("queued") without a window.
+    pub batch: String,
+    pub batch_limit: u32,
+    pub dir: String,
+    pub ext: String,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -169,6 +175,9 @@ pub fn request(req: StartRequest) -> Result<String, String> {
     let mode = if req.mode == "audio" && !is_audio_file { "audio" } else { "video" };
     // A file the browser had already started is a plain download, whatever its type.
     let use_ytdlp = !req.handover && (matches!(format.as_str(), "YOUTUBE" | "PAGE" | "HLS" | "DASH") || mode == "audio");
+    if !req.batch.is_empty() {
+        return Ok(enqueue(&c, &req, format, use_ytdlp));
+    }
     // Pressing Download again for something already waiting in its window brings that window
     // back instead of opening a second one.
     if let Some(waiting) = c.jobs.snapshot().into_iter().find(|j| j.status == "pending" && j.url == req.url && j.mode == mode) {
@@ -227,6 +236,90 @@ pub fn request(req: StartRequest) -> Result<String, String> {
         }
     });
     Ok(id)
+}
+
+/// A file picked in a "Grab links" window: it was already looked at there, so it joins the
+/// line straight away (no confirm window) and starts when its batch has room (see `pump`).
+fn enqueue(c: &Arc<Core>, req: &StartRequest, format: String, use_ytdlp: bool) -> String {
+    let settings = c.settings.get();
+    let ext = req.ext.trim().trim_start_matches('.').to_lowercase();
+    let file_name = if req.file_name.trim().is_empty() { strip_ext(&file_name_from_url(&req.url)) } else { strip_ext(req.file_name.trim()) };
+    let options = if use_ytdlp {
+        Vec::new()
+    } else {
+        let ext = if ext.is_empty() { ext_for(&format).to_string() } else { ext };
+        vec![crate::jobs::FormatOption { id: "file".into(), label: format!("{} file", ext.to_uppercase()), ext, kind: "file".into(), size: req.size, ..Default::default() }]
+    };
+    let job = Job {
+        id: new_job_id(),
+        title: if req.title.trim().is_empty() { file_name.clone() } else { req.title.trim().to_string() },
+        url: req.url.clone(),
+        page_url: req.page_url.clone(),
+        mode: "video".into(),
+        format,
+        engine: if use_ytdlp { "ytdlp".into() } else { "http".into() },
+        status: "queued".into(),
+        phase: "Waiting its turn".into(),
+        // keeps the order they were picked in (the line starts with the oldest)
+        started_at: now_ms(),
+        connections: settings.connections,
+        audio_format: settings.audio_format.clone(),
+        user_agent: req.user_agent.clone(),
+        cookies: req.cookies.clone(),
+        thumbnail: req.thumbnail.clone(),
+        size: req.size,
+        file_name,
+        dir: if req.dir.trim().is_empty() { download_dir(c).display().to_string() } else { req.dir.trim().to_string() },
+        option_id: if use_ytdlp { String::new() } else { "file".into() },
+        options,
+        probe: "ready".into(),
+        batch: req.batch.clone(),
+        batch_limit: req.batch_limit.clamp(1, 16),
+        ..Default::default()
+    };
+    let id = job.id.clone();
+    c.jobs.add(job);
+    id
+}
+
+/// Starts waiting downloads while their batch has room: the oldest first, at most
+/// `batch_limit` of each batch running at once.
+pub fn pump(c: &Core) {
+    use std::collections::HashMap;
+    let snap = c.jobs.snapshot();
+    let mut batches: HashMap<&str, (usize, u32, Vec<&Job>)> = HashMap::new();
+    for j in &snap {
+        if j.batch.is_empty() {
+            continue;
+        }
+        let e = batches.entry(j.batch.as_str()).or_insert((0, 1, Vec::new()));
+        if j.is_running() {
+            e.0 += 1;
+        }
+        if j.status == "queued" {
+            e.2.push(j);
+            e.1 = e.1.max(j.batch_limit);
+        }
+    }
+    for (_, (running, limit, mut waiting)) in batches {
+        if waiting.is_empty() {
+            continue;
+        }
+        // The list is newest first: reversed, it is the order they were picked in.
+        waiting.reverse();
+        waiting.sort_by_key(|j| j.started_at);
+        let room = (limit.max(1) as usize).saturating_sub(running);
+        for j in waiting.into_iter().take(room) {
+            start(&j.id);
+        }
+    }
+}
+
+/// "Start now" on a download waiting its turn: it runs straight away, whatever its batch.
+pub fn start_now(id: &str) {
+    if core().jobs.get(id).map(|j| j.status == "queued").unwrap_or(false) {
+        start(id);
+    }
 }
 
 fn headers_for(job: &Job) -> HeaderMap {
@@ -472,7 +565,7 @@ pub fn pause(id: &str) {
     let c = core();
     if !c.jobs.signal(id, PAUSE) {
         c.jobs.update(id, |j| {
-            if j.status == "scheduled" {
+            if j.status == "scheduled" || j.status == "queued" {
                 j.status = "paused".into();
                 j.phase = "Paused".into();
                 j.start_at = None;
@@ -483,7 +576,18 @@ pub fn pause(id: &str) {
 
 pub fn resume(id: &str) {
     if let Some(job) = core().jobs.get(id) {
-        if matches!(job.status.as_str(), "paused" | "error" | "cancelled" | "scheduled") {
+        if !job.batch.is_empty() && matches!(job.status.as_str(), "paused" | "error" | "cancelled") {
+            // A grabbed file goes back in its batch's line, so a whole batch resumed at once
+            // still runs a few at a time.
+            core().jobs.update(id, |j| {
+                j.status = "queued".into();
+                j.phase = "Waiting its turn".into();
+                j.error.clear();
+                j.needs_update = false;
+                j.speed = 0.0;
+            });
+            pump(core());
+        } else if matches!(job.status.as_str(), "paused" | "error" | "cancelled" | "scheduled") {
             start(id);
         }
     }
@@ -564,11 +668,18 @@ pub async fn reprobe(id: &str) {
     run_probe(&c, id).await;
 }
 
-/// Starts scheduled downloads when their time comes (and ones whose time passed while the app was off).
+/// Starts scheduled downloads when their time comes (and ones whose time passed while the app was
+/// off), and the next waiting downloads of a batch as running ones finish.
 pub fn spawn_scheduler(c: Arc<Core>) {
     tauri::async_runtime::spawn(async move {
+        let mut tick: u64 = 0;
         loop {
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            pump(&c);
+            tick += 1;
+            if tick % 5 != 0 {
+                continue;
+            }
             let now = now_ms();
             let due: Vec<String> = c
                 .jobs

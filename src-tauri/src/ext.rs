@@ -152,6 +152,19 @@ async fn handle_client<S: AsyncRead + AsyncWrite + Send + 'static>(pipe: S) {
                 };
                 send(reply);
             }
+            "grab" => {
+                let req: crate::grab::GrabRequest = serde_json::from_value(msg.get("request").cloned().unwrap_or_default()).unwrap_or_default();
+                let reply = match crate::grab::open(req) {
+                    Ok(id) => json!({ "type": "grabbed", "requestId": request_id, "ok": true, "grabId": id }),
+                    Err(e) => json!({ "type": "grabbed", "requestId": request_id, "ok": false, "error": e }),
+                };
+                send(reply);
+            }
+            "grab_failed" => {
+                let tab_id = msg.get("tabId").cloned().unwrap_or(Value::Null);
+                let error = msg.get("error").and_then(Value::as_str).unwrap_or("Spool could not read this page.").to_string();
+                let _ = c.app.emit("grab-failed", json!({ "tabId": tab_id, "error": error }));
+            }
             "pause" => core::pause(&job_id),
             "resume" => core::resume(&job_id),
             "cancel" => core::cancel(&job_id),

@@ -11,6 +11,11 @@
 
   let detectedStreams = [];
   const panelSettings = { enabled: true, panelMode: 'full', dismissed: false };
+  // The floating bubble: collapsed to the Spool logo until clicked; dragged anywhere, and the spot
+  // is remembered for every site ({ side: 'left' | 'right', dx, top } in pixels from that edge).
+  let bubbleOpen = false;
+  let bubblePos = null;
+  let dragging = null;
   let activeVideo = null;
   let hostEl = null;
   let shadowRoot = null;
@@ -82,15 +87,19 @@
     // Resource timing not available in this frame.
   }
 
-  ext.storage.local.get(['sp_enabled', 'sp_panel_mode'], (res) => {
+  const validPos = (p) => (p && (p.side === 'left' || p.side === 'right') && isFinite(p.dx) && isFinite(p.top) ? p : null);
+
+  ext.storage.local.get(['sp_enabled', 'sp_panel_mode', 'sp_bubble_pos'], (res) => {
     panelSettings.enabled = res.sp_enabled !== false;
     panelSettings.panelMode = res.sp_panel_mode === 'mini' ? 'mini' : 'full';
+    bubblePos = validPos(res.sp_bubble_pos);
     renderOverlay(true);
   });
 
   ext.storage.onChanged.addListener((changes) => {
     if (changes.sp_enabled) panelSettings.enabled = changes.sp_enabled.newValue !== false;
     if (changes.sp_panel_mode) panelSettings.panelMode = changes.sp_panel_mode.newValue || 'full';
+    if (changes.sp_bubble_pos) bubblePos = validPos(changes.sp_bubble_pos.newValue);
     renderOverlay(true);
   });
 
@@ -256,8 +265,27 @@
     svg { display: block; flex: none; }
     .mark { display: inline-flex; padding: 0 6px 0 7px; }
     .wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    /* on the left half of the screen everything opens to the right, low down it opens upwards */
+    .wrap.left { align-items: flex-start; }
+    .wrap.up { flex-direction: column-reverse; }
+    #pill-area { display: flex; flex-direction: column; align-items: inherit; gap: 4px; }
+    .wrap.up #pill-area { flex-direction: column-reverse; }
     /* only the visible parts take clicks; the empty frame around them lets clicks reach the page */
-    .pill, .menu, .job, .flash { pointer-events: auto; }
+    .pill, .menu, .job, .flash, .bubble { pointer-events: auto; }
+    /* the logo: the whole bubble when collapsed, the bar's handle when open */
+    .bubble {
+      position: relative; width: 36px; height: 36px; border-radius: 50%; border: 0; padding: 0;
+      background: #111; outline: 1px solid #2a2a2a; display: grid; place-items: center;
+      cursor: grab; touch-action: none; flex: none;
+    }
+    .bubble:hover { background: #1c1c1c; }
+    .bubble.drag { cursor: grabbing; }
+    .pill .bubble { width: 30px; height: 30px; outline: 0; background: transparent; }
+    .pill .bubble:hover { background: #222; }
+    .ring { position: absolute; inset: -3px; border-radius: 50%; pointer-events: none;
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); }
+    .count { position: absolute; right: -4px; top: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px;
+      background: #fff; color: #000; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
     .pill {
       display: inline-flex; align-items: center; gap: 2px; padding: 3px;
       background: #111; color: #fff; border-radius: 999px; outline: 1px solid #2a2a2a;
@@ -270,6 +298,8 @@
       font-size: 13px; font-weight: 500; line-height: 1;
     }
     .mini .btn { padding: 0 9px; }
+    /* on the right side the logo sits at the bar's right end, so it stays put when the bar opens */
+    .wrap:not(.left) .pill { flex-direction: row-reverse; }
     .btn:hover { background: #222; }
     .btn.main { background: #fff; color: #000; font-weight: 600; }
     .btn.main:hover { background: #e6e6e6; }
@@ -337,7 +367,23 @@
   }
 
   function positionOverlay() {
-    if (!hostEl) return;
+    if (!hostEl || dragging) return;
+    const wrap = shadowRoot && shadowRoot.querySelector('.wrap');
+    if (bubblePos) {
+      // where it was dragged to, kept inside the window
+      const top = Math.min(Math.max(8, bubblePos.top), Math.max(8, window.innerHeight - 44));
+      const dx = Math.min(Math.max(8, bubblePos.dx), Math.max(8, window.innerWidth - 44));
+      hostEl.style.top = `${top}px`;
+      hostEl.style.left = bubblePos.side === 'left' ? `${dx}px` : '';
+      hostEl.style.right = bubblePos.side === 'right' ? `${dx}px` : '';
+      if (wrap) {
+        wrap.classList.toggle('left', bubblePos.side === 'left');
+        wrap.classList.toggle('up', top > window.innerHeight * 0.55);
+      }
+      return;
+    }
+    if (wrap) wrap.classList.remove('left', 'up');
+    hostEl.style.left = '';
     let top = 16;
     let right = 16;
     if (activeVideo && activeVideo.isConnected) {
@@ -369,7 +415,7 @@
     const now = Date.now();
     return tabJobs.filter((j) => {
       if (dismissedJobs.has(j.id)) return false;
-      if (['starting', 'downloading', 'saving', 'pending', 'paused', 'scheduled'].includes(j.status)) return true;
+      if (['starting', 'downloading', 'saving', 'pending', 'paused', 'scheduled', 'queued'].includes(j.status)) return true;
       if (!finishedSeen.has(j.id)) finishedSeen.set(j.id, now);
       // Finished cards stay for 20 s, errors until closed.
       return j.status === 'error' || now - finishedSeen.get(j.id) < 20000;
@@ -378,6 +424,7 @@
 
   function jobLine(j) {
     if (j.status === 'pending') return 'Waiting for you in Spool: choose the quality and press Start';
+    if (j.status === 'queued') return 'Waiting its turn in Spool';
     if (j.status === 'paused') return j.size ? `Paused at ${formatSize(j.downloaded)} of ${formatSize(j.size)}` : 'Paused';
     if (j.status === 'scheduled') return j.startAt ? `Starts ${new Date(j.startAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Scheduled';
     if (j.status === 'error') return j.error || 'Download failed';
@@ -440,10 +487,71 @@
     }
   }
 
+  // Click the logo to open or close the bar; drag it to move the bubble (the spot is remembered).
+  function wireBubble(el) {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const r = hostEl.getBoundingClientRect();
+      dragging = { x: e.clientX, y: e.clientY, left: r.left, top: r.top, moved: false, id: e.pointerId };
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!dragging || dragging.id !== e.pointerId) return;
+      const dx = e.clientX - dragging.x;
+      const dy = e.clientY - dragging.y;
+      if (!dragging.moved && Math.hypot(dx, dy) < 5) return;
+      dragging.moved = true;
+      el.classList.add('drag');
+      const w = hostEl.offsetWidth;
+      hostEl.style.right = '';
+      hostEl.style.left = `${Math.min(Math.max(0, dragging.left + dx), window.innerWidth - Math.min(w, 44))}px`;
+      hostEl.style.top = `${Math.min(Math.max(0, dragging.top + dy), window.innerHeight - 40)}px`;
+    });
+    const end = (e) => {
+      if (!dragging || dragging.id !== e.pointerId) return;
+      const moved = dragging.moved;
+      dragging = null;
+      el.classList.remove('drag');
+      if (!moved) {
+        bubbleOpen = !bubbleOpen;
+        if (!bubbleOpen) dropdownOpen = false;
+        renderOverlay(true);
+        return;
+      }
+      // Remember the spot from the nearer side, so the bar opens towards the middle.
+      const r = el.getBoundingClientRect();
+      const left = r.left + r.width / 2 < window.innerWidth / 2;
+      bubblePos = { side: left ? 'left' : 'right', dx: Math.round(left ? r.left : window.innerWidth - r.right), top: Math.round(r.top) };
+      try {
+        ext.storage.local.set({ sp_bubble_pos: bubblePos });
+      } catch {
+        // the extension was reloaded: keep it for this page only
+      }
+      renderOverlay(true);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  // The logo, with the number of videos found, and a ring for a download from this page.
+  function bubbleHtml(count, inBar) {
+    const running = tabJobs.filter((j) => ['starting', 'downloading', 'saving'].includes(j.status));
+    const frac = running.length ? running.reduce((n, j) => n + (j.fraction || 0), 0) / running.length : 0;
+    const ring = running.length ? `<span class="ring" style="background: conic-gradient(#ff7a33 ${Math.max(4, Math.round(frac * 100))}%, #2a2a2a 0)"></span>` : '';
+    const tip = inBar ? 'Spool: click to close, drag to move' : `Spool${count ? `: ${count} video${count === 1 ? '' : 's'} found` : ''}. Click to open, drag to move`;
+    const size = inBar ? 16 : 20;
+    return `<button class="bubble" id="sp-bubble" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" aria-expanded="${inBar}">
+      ${ring}<svg width="${size}" height="${size}" viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>
+      ${!inBar && count ? `<span class="count">${count}</span>` : ''}
+    </button>`;
+  }
+
   // Only rebuilds the button row when something it shows changed, so clicks are never lost to a
   // re-render in the middle of a click.
   function renderOverlay(force) {
     if (!isTop) return;
+    if (dragging) return;
     const pillVisible = panelSettings.enabled && !panelSettings.dismissed && detectedStreams.length > 0;
     const jobsVisible = visibleJobs().length > 0;
     if (!pillVisible && !jobsVisible && !flash) {
@@ -454,25 +562,34 @@
     if (!hostEl) return;
     hostEl.style.display = 'block';
     positionOverlay();
+    // collapsed, the download cards wait behind the logo (its ring shows their progress)
+    jobsEl.style.display = bubbleOpen ? '' : 'none';
     renderJobs();
 
+    const running = tabJobs.filter((j) => ['starting', 'downloading', 'saving'].includes(j.status));
     const key = JSON.stringify([
       pillVisible,
       detectedStreams.map((s) => [s.url, s.size, s.resolution, s.label]),
       panelSettings.panelMode,
       dropdownOpen,
       flash,
+      bubbleOpen,
+      jobsVisible,
+      running.length ? Math.round((running.reduce((n, j) => n + (j.fraction || 0), 0) / running.length) * 50) : -1,
     ]);
     if (key === lastRenderKey && !(force && !pillEl.firstChild)) return;
     lastRenderKey = key;
 
     const list = detectedStreams;
     const isMini = panelSettings.panelMode === 'mini';
+    const showBar = pillVisible && bubbleOpen;
+    const showLogo = (pillVisible || jobsVisible) && !showBar;
     pillEl.innerHTML = `
+      ${showLogo ? bubbleHtml(pillVisible ? list.length : 0, false) : ''}
       ${
-        pillVisible
+        showBar
           ? `<div class="pill ${isMini ? 'mini' : ''}">
-          <span class="mark" title="Spool"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg></span>
+          ${bubbleHtml(list.length, true)}
           <button class="btn main" id="sp-dl-main" title="Download the best video found on this page">
             <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5v7M3 6l3 3 3-3M2 10.5h8" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>${isMini ? '' : '<span>Download</span>'}
           </button>
@@ -491,7 +608,7 @@
       }
       ${flash ? `<div class="flash">${escapeHtml(flash)}</div>` : ''}
       ${
-        pillVisible && dropdownOpen
+        showBar && dropdownOpen
           ? `<div class="menu">${list
               .map(
                 (s, idx) => `
@@ -510,7 +627,9 @@
           : ''
       }`;
 
-    if (!pillVisible) return;
+    const bubbleEl = pillEl.querySelector('#sp-bubble');
+    if (bubbleEl) wireBubble(bubbleEl);
+    if (!showBar) return;
     pillEl.querySelector('#sp-dl-main').addEventListener('click', () => startDownload(list[0]));
     pillEl.querySelector('#sp-dl-audio').addEventListener('click', () => startDownload(list[0], 'audio'));
     pillEl.querySelector('#sp-toggle-list').addEventListener('click', () => {
@@ -519,6 +638,7 @@
     });
     pillEl.querySelector('#sp-close').addEventListener('click', () => {
       panelSettings.dismissed = true;
+      bubbleOpen = false;
       // × on the bar puts away the download cards under it too.
       for (const j of tabJobs) dismissedJobs.add(j.id);
       renderOverlay(true);
@@ -550,6 +670,15 @@
     } else if (msg.type === 'TAB_STREAMS_UPDATED') {
       detectedStreams = Array.isArray(msg.streams) ? msg.streams : [];
       renderOverlay(false);
+    } else if (msg.type === 'COLLECT_LINKS' && isTop) {
+      // "Grab links with Spool": the files this page links to or shows (see links.js).
+      try {
+        sendResponse({ ok: true, url: location.href, title: document.title, items: self.spoolCollectLinks(document, location.href) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message ? e.message : e) });
+      }
+    } else if (msg.type === 'GRAB_FLASH' && isTop) {
+      showFlash(msg.text || '', 6000);
     } else if (msg.type === 'SCAN_NOW') {
       panelSettings.dismissed = false;
       reported.clear();

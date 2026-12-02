@@ -19,6 +19,7 @@ export interface Part {
 
 export type Status =
   | 'pending'
+  | 'queued'
   | 'starting'
   | 'downloading'
   | 'saving'
@@ -66,6 +67,45 @@ export interface Job {
   needsUpdate: boolean;
   handover: boolean;
   parts: Part[];
+  /** picked together in a "Grab links" window: at most batchLimit of them run at once */
+  batch: string;
+  batchLimit: number;
+}
+
+export type GrabKind = 'document' | 'archive' | 'image' | 'video' | 'audio' | 'program' | 'other';
+
+/** One file found on a page, in a "Grab links" window. */
+export interface GrabItem {
+  id: string;
+  url: string;
+  name: string;
+  ext: string;
+  kind: GrabKind;
+  source: 'link' | 'image' | 'video' | 'audio';
+  text: string;
+  thumb: string;
+  width: number;
+  height: number;
+  duration: number;
+  partOfPage: boolean;
+  checkType: boolean;
+  size: number;
+  mime: string;
+  state: 'checking' | 'ready' | 'failed';
+  error: string;
+  picture: string;
+  pictureState: '' | 'loading' | 'done' | 'none';
+}
+
+export interface GrabSession {
+  id: string;
+  pageUrl: string;
+  pageTitle: string;
+  site: string;
+  items: GrabItem[];
+  created: number;
+  checked: boolean;
+  frames: boolean;
 }
 
 export interface Settings {
@@ -174,6 +214,11 @@ export const api = {
   settings: () => call<Settings>('get_settings'),
   setSettings: (settings: Settings) => call<Settings>('set_settings', { settings }),
   info: () => call<{ version: string; downloadDir: string }>('app_info'),
+  grab: (id: string) => call<GrabSession | null>('get_grab', { id }),
+  grabDownload: (id: string, request: { items: string[]; dir: string; atOnce: number }) => call<number>('grab_download', { id, request }),
+  startNow: (id: string) => call<void>('start_now', { id }),
+  /** Asks the browser extension to list the files on that tab's page (Spool opens Grab links). */
+  grabTab: (tabId: number) => call<void>('grab_tab', { tabId }),
 };
 
 export function on<T>(event: string, fn: (payload: T) => void): () => void {

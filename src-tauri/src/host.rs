@@ -88,7 +88,7 @@ async fn relay() {
                     "hello" | "ping" => {
                         let _ = to_browser.send(json!({ "type": "offline", "requestId": v.get("requestId") }).to_string());
                     }
-                    "download" | "open_app" => {
+                    "download" | "open_app" | "grab" => {
                         queue.push(text);
                         if launched.map_or(true, |t| t.elapsed() > Duration::from_secs(20)) {
                             launched = Some(Instant::now());

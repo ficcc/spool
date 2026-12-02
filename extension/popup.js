@@ -100,6 +100,7 @@ function renderStreams(note) {
 
 function jobLine(j) {
   if (j.status === 'pending') return 'Waiting for you in Spool';
+  if (j.status === 'queued') return 'Waiting its turn';
   if (j.status === 'paused') return 'Paused';
   if (j.status === 'scheduled') return j.startAt ? `Starts ${new Date(j.startAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Scheduled';
   if (j.status === 'error') return j.error || 'Failed';
@@ -249,6 +250,25 @@ $('btnClear').onclick = () => {
   });
 };
 $('btnRefresh').addEventListener('click', () => void load(true));
+$('btnGrab').addEventListener('click', async () => {
+  if (!tab) return;
+  const btn = $('btnGrab');
+  btn.disabled = true;
+  btn.textContent = 'Opening…';
+  const res = await send({ type: 'GRAB_LINKS', tabId: tab.id });
+  if (res && res.ok) {
+    window.close();
+    return;
+  }
+  btn.disabled = false;
+  btn.textContent = 'Grab links';
+  const box = $('helperBox');
+  box.className = 'helper warn';
+  // No answer at all: this copy of the extension is still running its old background script
+  // (the popup's files are read fresh, the background only updates on reload).
+  box.textContent = (res && res.error) || 'The Spool extension needs reloading: open chrome://extensions and press the reload arrow on Spool, then try again.';
+  box.hidden = false;
+});
 $('btnOpenApp').addEventListener('click', () => void send({ type: 'OPEN_APP' }).then(() => window.close()));
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'session' && changes.sp_jobs) void renderJobs();

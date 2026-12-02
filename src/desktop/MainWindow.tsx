@@ -23,7 +23,7 @@ import { Lanes, Thumb } from './parts';
 import { FileTile, Icon, type IconName } from './icons';
 import { SettingsView } from './SettingsView';
 
-type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'video' | 'audio' | 'file' | 'tabs' | 'settings';
+type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'video' | 'audio' | 'file' | 'tabs' | 'grab' | 'settings';
 
 const VIEW_TITLE: Record<View, string> = {
   all: 'Downloads',
@@ -36,6 +36,7 @@ const VIEW_TITLE: Record<View, string> = {
   audio: 'Music',
   file: 'Files',
   tabs: 'Videos in my tabs',
+  grab: 'Grab links',
   settings: 'Settings',
 };
 
@@ -43,7 +44,7 @@ function inView(j: Job, v: View): boolean {
   if (j.status === 'cancelled') return v === 'all';
   switch (v) {
     case 'active':
-      return isRunning(j) || j.status === 'pending';
+      return isRunning(j) || j.status === 'pending' || j.status === 'queued';
     case 'paused':
       return j.status === 'paused';
     case 'scheduled':
@@ -93,6 +94,8 @@ export function MainWindow() {
         setView('all');
         setSelected(id);
       }),
+      // files picked in a "Grab links" window: show them in Downloading
+      on<string>('show-view', (v) => setView(v as View)),
     ];
     return () => offs.forEach((f) => f());
   }, []);
@@ -126,6 +129,7 @@ export function MainWindow() {
   const left = moving.reduce((n, j) => n + Math.max(0, j.size - j.downloaded), 0);
   const rate = moving.reduce((n, j) => n + j.speed, 0);
   const failed = jobs.filter((j) => j.status === 'error').length;
+  const inLine = jobs.filter((j) => j.status === 'queued').length;
   const scheduledNext = jobs.filter((j) => j.status === 'scheduled' && j.startAt).sort((a, b) => (a.startAt || 0) - (b.startAt || 0))[0];
 
   // Title bar: what's running overall, and quick controls for all of it.
@@ -159,6 +163,7 @@ export function MainWindow() {
   function primaryAction(j: Job): { label: string; due?: boolean; run: () => void } {
     if (j.status === 'pending') return { label: 'Open', run: () => void api.openWindow(j.id) };
     if (isRunning(j)) return { label: 'Pause', run: () => void api.pause(j.id) };
+    if (j.status === 'queued') return { label: 'Start now', run: () => void api.startNow(j.id) };
     if (j.status === 'paused') return { label: 'Resume', due: true, run: () => void api.resume(j.id) };
     if (j.status === 'scheduled') return { label: 'Edit time', run: () => void api.openWindow(j.id) };
     // offered only when a newer yt-dlp really exists; otherwise a failed download gets a plain Retry
@@ -233,6 +238,7 @@ export function MainWindow() {
           {nav('file', 'files', 'Files')}
           <div className="navgroup">Browser</div>
           {nav('tabs', 'tabs', 'Videos in my tabs')}
+          {nav('grab', 'grab', 'Grab links')}
         </nav>
         <nav className="nav foot">{nav('settings', 'settings', 'Settings')}</nav>
       </aside>
@@ -277,6 +283,7 @@ export function MainWindow() {
                       ) : (
                         <>Nothing downloading right now · files go to {settings?.downloadDir || 'Downloads\\Spool'}</>
                       )}
+                      {inLine ? ` · ${inLine} waiting their turn` : ''}
                       {failed ? (
                         <>
                           {' · '}
@@ -286,6 +293,12 @@ export function MainWindow() {
                     </p>
                   </div>
                   <div className="actions">
+                    {view !== 'grab' && (
+                      <button className="btn" onClick={() => setView('grab')} title="List the files on a page open in your browser and pick which to download">
+                        <Icon name="grab" />
+                        Grab links
+                      </button>
+                    )}
                     <button className="btn" onClick={() => void api.openFolder()}>
                       <Icon name="folder" />
                       Open folder
@@ -342,9 +355,11 @@ export function MainWindow() {
                   </div>
                 )}
 
-                <div className={`cols ${view === 'tabs' ? 'single' : ''}`}>
+                <div className={`cols ${view === 'tabs' || view === 'grab' ? 'single' : ''}`}>
                   <div>
-                    {view === 'tabs' ? (
+                    {view === 'grab' ? (
+                      <GrabTabsView tabs={tabs} extOnline={extOnline} />
+                    ) : view === 'tabs' ? (
                       <TabsView tabs={tabs} extOnline={extOnline} />
                     ) : (
                       <>
@@ -444,7 +459,7 @@ export function MainWindow() {
                       </>
                     )}
                   </div>
-                  {view !== 'tabs' && sel && <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />}
+                  {view !== 'tabs' && view !== 'grab' && sel && <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />}
                 </div>
               </>
             )}
@@ -558,6 +573,12 @@ function RowMiddle({ job: j }: { job: Job }) {
         {site} · Waiting for you to start it
       </div>
     );
+  if (j.status === 'queued')
+    return (
+      <div className="sub">
+        {site} · {what} · Waiting its turn
+      </div>
+    );
   return (
     <div className="sub">
       {site} · {what}
@@ -589,6 +610,7 @@ function TimeCell({ job: j }: { job: Job }) {
   if (isRunning(j)) return <span className="lo">{j.status === 'saving' ? 'Finishing' : 'Starting'}</span>;
   if (j.status === 'paused') return <span className="lo">Paused</span>;
   if (j.status === 'pending') return <span className="lo">Waiting</span>;
+  if (j.status === 'queued') return <span className="lo">In line</span>;
   if (j.status === 'scheduled') return <span className="pill neu">{clock(j.startAt || 0)}</span>;
   if (j.status === 'error') return <span className="pill neg">Failed</span>;
   if (j.status === 'cancelled') return <span className="lo">Cancelled</span>;
@@ -652,6 +674,10 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
           <button className="btn" onClick={() => void api.pause(j.id)}>
             Pause
           </button>
+        ) : j.status === 'queued' ? (
+          <button className="btn" onClick={() => void api.startNow(j.id)}>
+            Start now
+          </button>
         ) : j.status === 'paused' || (j.status === 'error' && !(j.needsUpdate && updateReady)) || j.status === 'cancelled' ? (
           <button className="btn" onClick={() => void api.resume(j.id)}>
             {j.status === 'paused' ? 'Resume' : 'Retry'}
@@ -698,6 +724,7 @@ function RowMenu({ job, x, y, close }: { job: Job; x: number; y: number; close: 
       {job.status === 'done' && item('Show in folder', () => void api.show(job.id))}
       {item('Copy link', () => void navigator.clipboard?.writeText(job.url))}
       {job.pageUrl && item('Copy page address', () => void navigator.clipboard?.writeText(job.pageUrl))}
+      {job.status === 'queued' && item('Take out of the line (pause)', () => void api.pause(job.id))}
       {job.status !== 'done' && job.status !== 'cancelled' && item('Cancel download', () => void api.cancel(job.id), true)}
       {item(job.status === 'done' ? 'Remove from list (keeps the file)' : 'Remove from list', () => void api.remove([job.id]), job.status !== 'done')}
     </div>
@@ -749,6 +776,104 @@ function BrowserStrip({ tabs, total, onMore }: { tabs: Tab[]; total: number; onM
         })}
       </div>
     </section>
+  );
+}
+
+/** Grab links: the pages open in the browser, each with a button that lists its files. */
+function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean }) {
+  const [opening, setOpening] = useState<number | null>(null);
+  const [failed, setFailed] = useState<Record<number, string>>({});
+  useEffect(
+    () =>
+      on<{ tabId: number; error: string }>('grab-failed', (e) => {
+        setOpening(null);
+        setFailed((f) => ({ ...f, [e.tabId]: e.error }));
+      }),
+    []
+  );
+  // the button shows "Opening…" until the window appears (or a few seconds pass)
+  useEffect(() => {
+    if (opening == null) return;
+    const t = setTimeout(() => setOpening(null), 6000);
+    return () => clearTimeout(t);
+  }, [opening]);
+
+  if (!extOnline && !tabs) {
+    return (
+      <div className="empty" style={{ textAlign: 'left' }}>
+        <b>Connect your browser</b>
+        Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension: open chrome://extensions, turn on Developer mode, click Load unpacked and choose the extension folder.
+        <div style={{ marginTop: 14 }}>
+          <button className="btn primary" onClick={() => void api.openExtensionFolder()}>
+            Show the extension folder
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const pages = (tabs || []).filter((t) => /^https?:/i.test(t.url)).sort((a, b) => Number(b.active) - Number(a.active));
+  const grab = (t: Tab) => {
+    setFailed((f) => {
+      const next = { ...f };
+      delete next[t.tabId];
+      return next;
+    });
+    setOpening(t.tabId);
+    void api.grabTab(t.tabId);
+  };
+  return (
+    <>
+      <div className="notebox" style={{ marginTop: 0, marginBottom: 16 }}>
+        <b>Pick a page open in your browser.</b> Spool lists every file on it (documents, archives, pictures, videos) and you tick the ones to download. In Chrome you can also right-click any page and choose <b>Grab links with Spool</b>.
+      </div>
+      {pages.length === 0 ? (
+        <div className="empty">
+          <b>No web pages open</b>
+          Open the page with the files in your browser; it shows up here.
+        </div>
+      ) : (
+        <table className="list grabtabs">
+          <thead>
+            <tr>
+              <th>Page</th>
+              <th className="act" aria-label="Grab" />
+            </tr>
+          </thead>
+          <tbody>
+            {pages.map((t) => (
+              <tr key={t.tabId} className="row">
+                <td>
+                  <div className="who">
+                    <span className="gthumb favtile">{t.favIconUrl ? <img src={t.favIconUrl} alt="" width={20} height={20} /> : <Icon name="tabs" />}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="name">{t.title || host(t.url)}</div>
+                      {failed[t.tabId] ? (
+                        <div className="why">{failed[t.tabId]}</div>
+                      ) : (
+                        <div className="sub">
+                          {host(t.url)}
+                          {t.active ? ' · the tab you are on' : ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </td>
+                <td className="act">
+                  <div>
+                    <button className="btn text sm" onClick={() => void api.focusTab(t.tabId)}>
+                      Go to tab
+                    </button>
+                    <button className={`btn sm ${t.active ? 'primary' : ''}`} disabled={opening === t.tabId} onClick={() => grab(t)}>
+                      {opening === t.tabId ? 'Opening…' : 'Grab links'}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   );
 }
 
