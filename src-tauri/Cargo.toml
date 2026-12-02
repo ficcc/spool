@@ -1,6 +1,6 @@
 [package]
 name = "streampulse"
-version = "1.0.3"
+version = "1.0.4"
 description = "Spool download manager"
 authors = ["Spool"]
 license = ""
