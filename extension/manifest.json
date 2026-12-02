@@ -28,6 +28,7 @@
       ],
       "js": [
         "config.js",
+        "links.js",
         "content.js"
       ],
       "all_frames": true,

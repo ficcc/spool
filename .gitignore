@@ -8,6 +8,7 @@ src-tauri/gen/
 # local working files
 .taste-skill/
 .impeccable/
+.superpowers/
 *.log
 
 # the old Node.js YouTube helper from the first prototype (replaced by the app itself)

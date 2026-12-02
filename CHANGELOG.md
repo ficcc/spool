@@ -2,6 +2,12 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## Unreleased
+
+- **Grab links:** right-click a page and choose **Grab links with Spool** (or press **Grab links** in the extension's toolbar popup). Spool opens a window listing every file the page links to or shows: documents, archives, pictures, videos, audio and programs, each with its size. Pictures and videos show a thumbnail (videos a frame and their length); hover one to see it bigger, or switch pictures and videos to a grid. Tick what you want and press Download: the files join your Downloads list and run a few at a time (3 by default, your choice), the rest waiting their turn. Signed-in and protected files come through, as Spool uses your login for those sites.
+- **Waiting their turn:** downloads from a grab show "In line" under Downloading, with **Start now** to run one straight away. Pause takes one out of the line; Resume puts it back.
+- This needs the updated browser extension and the new app.
+
 ## 1.0.3
 
 Instagram downloads work. This release updates the browser extension: download the new `spool-extension.zip`, or if you loaded the extension from a folder, replace that folder and press the reload arrow on Spool in your browser's extensions page.

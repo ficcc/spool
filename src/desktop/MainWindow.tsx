@@ -43,7 +43,7 @@ function inView(j: Job, v: View): boolean {
   if (j.status === 'cancelled') return v === 'all';
   switch (v) {
     case 'active':
-      return isRunning(j) || j.status === 'pending';
+      return isRunning(j) || j.status === 'pending' || j.status === 'queued';
     case 'paused':
       return j.status === 'paused';
     case 'scheduled':
@@ -93,6 +93,8 @@ export function MainWindow() {
         setView('all');
         setSelected(id);
       }),
+      // files picked in a "Grab links" window: show them in Downloading
+      on<string>('show-view', (v) => setView(v as View)),
     ];
     return () => offs.forEach((f) => f());
   }, []);
@@ -126,6 +128,7 @@ export function MainWindow() {
   const left = moving.reduce((n, j) => n + Math.max(0, j.size - j.downloaded), 0);
   const rate = moving.reduce((n, j) => n + j.speed, 0);
   const failed = jobs.filter((j) => j.status === 'error').length;
+  const inLine = jobs.filter((j) => j.status === 'queued').length;
   const scheduledNext = jobs.filter((j) => j.status === 'scheduled' && j.startAt).sort((a, b) => (a.startAt || 0) - (b.startAt || 0))[0];
 
   // Title bar: what's running overall, and quick controls for all of it.
@@ -159,6 +162,7 @@ export function MainWindow() {
   function primaryAction(j: Job): { label: string; due?: boolean; run: () => void } {
     if (j.status === 'pending') return { label: 'Open', run: () => void api.openWindow(j.id) };
     if (isRunning(j)) return { label: 'Pause', run: () => void api.pause(j.id) };
+    if (j.status === 'queued') return { label: 'Start now', run: () => void api.startNow(j.id) };
     if (j.status === 'paused') return { label: 'Resume', due: true, run: () => void api.resume(j.id) };
     if (j.status === 'scheduled') return { label: 'Edit time', run: () => void api.openWindow(j.id) };
     // offered only when a newer yt-dlp really exists; otherwise a failed download gets a plain Retry
@@ -277,6 +281,7 @@ export function MainWindow() {
                       ) : (
                         <>Nothing downloading right now · files go to {settings?.downloadDir || 'Downloads\\Spool'}</>
                       )}
+                      {inLine ? ` · ${inLine} waiting their turn` : ''}
                       {failed ? (
                         <>
                           {' · '}
@@ -558,6 +563,12 @@ function RowMiddle({ job: j }: { job: Job }) {
         {site} · Waiting for you to start it
       </div>
     );
+  if (j.status === 'queued')
+    return (
+      <div className="sub">
+        {site} · {what} · Waiting its turn
+      </div>
+    );
   return (
     <div className="sub">
       {site} · {what}
@@ -589,6 +600,7 @@ function TimeCell({ job: j }: { job: Job }) {
   if (isRunning(j)) return <span className="lo">{j.status === 'saving' ? 'Finishing' : 'Starting'}</span>;
   if (j.status === 'paused') return <span className="lo">Paused</span>;
   if (j.status === 'pending') return <span className="lo">Waiting</span>;
+  if (j.status === 'queued') return <span className="lo">In line</span>;
   if (j.status === 'scheduled') return <span className="pill neu">{clock(j.startAt || 0)}</span>;
   if (j.status === 'error') return <span className="pill neg">Failed</span>;
   if (j.status === 'cancelled') return <span className="lo">Cancelled</span>;
@@ -652,6 +664,10 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
           <button className="btn" onClick={() => void api.pause(j.id)}>
             Pause
           </button>
+        ) : j.status === 'queued' ? (
+          <button className="btn" onClick={() => void api.startNow(j.id)}>
+            Start now
+          </button>
         ) : j.status === 'paused' || (j.status === 'error' && !(j.needsUpdate && updateReady)) || j.status === 'cancelled' ? (
           <button className="btn" onClick={() => void api.resume(j.id)}>
             {j.status === 'paused' ? 'Resume' : 'Retry'}
@@ -698,6 +714,7 @@ function RowMenu({ job, x, y, close }: { job: Job; x: number; y: number; close: 
       {job.status === 'done' && item('Show in folder', () => void api.show(job.id))}
       {item('Copy link', () => void navigator.clipboard?.writeText(job.url))}
       {job.pageUrl && item('Copy page address', () => void navigator.clipboard?.writeText(job.pageUrl))}
+      {job.status === 'queued' && item('Take out of the line (pause)', () => void api.pause(job.id))}
       {job.status !== 'done' && job.status !== 'cancelled' && item('Cancel download', () => void api.cancel(job.id), true)}
       {item(job.status === 'done' ? 'Remove from list (keeps the file)' : 'Remove from list', () => void api.remove([job.id]), job.status !== 'done')}
     </div>

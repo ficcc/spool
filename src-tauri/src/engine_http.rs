@@ -31,6 +31,8 @@ pub struct Probe {
     pub size: u64,
     pub ranged: bool,
     pub name: String,
+    /// The server's Content-Type, lower-case, without parameters ("" when it sent none).
+    pub mime: String,
 }
 
 fn name_from_disposition(headers: &HeaderMap) -> Option<String> {
@@ -69,7 +71,13 @@ pub async fn probe(url: &str, headers: &HeaderMap) -> Result<Probe> {
     }
     let (ranged, total) = total_from(&resp);
     let name = name_from_disposition(resp.headers()).unwrap_or_else(|| file_name_from_url(resp.url().as_str()));
-    Ok(Probe { size: total, ranged, name })
+    let mime = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(';').next().unwrap_or("").trim().to_lowercase())
+        .unwrap_or_default();
+    Ok(Probe { size: total, ranged, name, mime })
 }
 
 /// Shared speed limit for all of a download's connections (bytes per second, 0 = none).

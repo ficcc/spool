@@ -62,7 +62,7 @@ pub struct Job {
     pub format: String,
     /// "http" (our own multi-part downloader) or "ytdlp"
     pub engine: String,
-    /// pending | starting | downloading | saving | paused | scheduled | done | error | cancelled
+    /// pending | queued | starting | downloading | saving | paused | scheduled | done | error | cancelled
     pub status: String,
     pub phase: String,
     pub detail: String,
@@ -97,6 +97,10 @@ pub struct Job {
     pub needs_update: bool,
     /// handed over from a download the browser had started
     pub handover: bool,
+    /// Downloads picked together in a "Grab links" window share a batch: at most `batch_limit`
+    /// of them run at once, the rest wait their turn ("queued").
+    pub batch: String,
+    pub batch_limit: u32,
 
     // where a paused plain file stopped
     pub parts: Vec<Part>,
@@ -142,7 +146,8 @@ impl JobManager {
             .unwrap_or_default();
         for job in jobs.iter_mut() {
             // Whatever was running when the app closed comes back paused, ready to resume.
-            if job.is_running() {
+            // Those still waiting their turn come back paused too, so nothing starts on its own.
+            if job.is_running() || job.status == "queued" {
                 job.status = "paused".into();
                 job.phase = "Paused when Spool closed".into();
                 job.speed = 0.0;

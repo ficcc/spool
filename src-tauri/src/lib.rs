@@ -2,6 +2,7 @@ pub mod core;
 mod engine_http;
 mod engine_ytdlp;
 pub mod ext;
+mod grab;
 pub mod host;
 mod jobs;
 mod probe;
@@ -47,6 +48,24 @@ pub fn open_download_window(app: &AppHandle, job_id: &str) {
             .title("Spool")
             .inner_size(480.0, 720.0)
             .min_inner_size(420.0, 520.0)
+            .resizable(true)
+            .center()
+            .focused(true);
+        let _ = with_title_bar(builder).build();
+    });
+}
+
+/// The "Grab links" window for a list of files the extension found on a page.
+pub fn open_grab_window(app: &AppHandle, grab_id: &str) {
+    let label = format!("grab-{grab_id}");
+    let app2 = app.clone();
+    let id = grab_id.to_string();
+    tauri::async_runtime::spawn(async move {
+        let url = WebviewUrl::App(format!("index.html#/grab/{id}").into());
+        let builder = WebviewWindowBuilder::new(&app2, &label, url)
+            .title("Spool · Grab links")
+            .inner_size(1120.0, 760.0)
+            .min_inner_size(760.0, 520.0)
             .resizable(true)
             .center()
             .focused(true);
@@ -203,6 +222,28 @@ async fn request_download(request: StartRequest) -> Result<String, String> {
 #[tauri::command]
 fn confirm_download(id: String, request: ConfirmRequest) -> Result<(), String> {
     core::confirm(&id, request)
+}
+
+#[tauri::command]
+fn get_grab(id: String) -> Option<grab::GrabSession> {
+    grab::get(&id)
+}
+
+#[tauri::command]
+fn grab_download(app: AppHandle, id: String, request: grab::GrabDownload) -> Result<usize, String> {
+    let n = grab::download(&id, request)?;
+    // The picked files are in the Downloads list now: show it, and close the picker.
+    show_main_window(&app);
+    let _ = app.emit_to("main", "show-view", "active");
+    if let Some(w) = app.get_webview_window(&format!("grab-{id}")) {
+        let _ = w.close();
+    }
+    Ok(n)
+}
+
+#[tauri::command]
+fn start_now(id: String) {
+    core::start_now(&id);
 }
 
 #[tauri::command]
@@ -449,6 +490,12 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            // Closing a "Grab links" window forgets its list (and the cookies that came with it).
+            if let WindowEvent::Destroyed = event {
+                if let Some(id) = window.label().strip_prefix("grab-") {
+                    grab::close(id);
+                }
+            }
             // Closing a download window before pressing Start means "never mind".
             if let WindowEvent::Destroyed = event {
                 if let Some(id) = window.label().strip_prefix("dl-") {
@@ -491,7 +538,10 @@ pub fn run() {
             get_settings,
             set_settings,
             show_in_main,
-            app_info
+            app_info,
+            get_grab,
+            grab_download,
+            start_now
         ])
         .build(tauri::generate_context!())
         .expect("error while running Spool")

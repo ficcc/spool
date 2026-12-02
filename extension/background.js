@@ -1158,6 +1158,60 @@ chrome.downloads.onChanged.addListener(async (delta) => {
   }
 });
 
+// ---------- grab links ----------
+// Lists the files on a page and hands the list to Spool, which opens its "Grab links" window.
+
+const GRAB_COOKIE_SITES = 25;
+
+async function grabLinks(tab) {
+  if (!tab || tab.id == null || !/^https?:/i.test(tab.url || '')) {
+    return { ok: false, error: 'Spool can only grab links from web pages.' };
+  }
+  let page;
+  try {
+    page = await chrome.tabs.sendMessage(tab.id, { type: 'COLLECT_LINKS' }, { frameId: 0 });
+  } catch {
+    page = null;
+  }
+  if (!page || !page.ok) {
+    return { ok: false, error: 'Spool could not read this page. Reload it and try again.' };
+  }
+  const items = Array.isArray(page.items) ? page.items : [];
+  if (!items.length) {
+    return { ok: false, error: 'No files on this page to grab.' };
+  }
+  connectApp();
+  if (!appPort) return { ok: false, error: 'Spool is not installed or could not be started.' };
+  // The page's and the files' sites' cookies, so signed-in and protected files come through.
+  const origins = [];
+  const seen = new Set();
+  for (const u of [page.url, ...items.map((i) => i.url), ...items.map((i) => i.thumb)]) {
+    try {
+      const o = new URL(u).origin;
+      if (!seen.has(o)) {
+        seen.add(o);
+        origins.push(o + '/');
+      }
+    } catch {
+      // not an address
+    }
+    if (origins.length >= GRAB_COOKIE_SITES) break;
+  }
+  const res = await appRequest({
+    type: 'grab',
+    request: {
+      pageUrl: page.url || tab.url,
+      pageTitle: page.title || tab.title || '',
+      tabId: tab.id,
+      userAgent: navigator.userAgent,
+      cookies: await cookiesFor(origins),
+      items,
+    },
+  });
+  if (!res || !res.ok) return { ok: false, error: (res && res.error) || 'Spool did not answer. Open Spool and try again.' };
+  return { ok: true, count: items.length };
+}
+
 // ---------- context menu ----------
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -1171,6 +1225,11 @@ chrome.runtime.onInstalled.addListener(() => {
       id: 'sp-download-audio',
       title: 'Download audio only with Spool',
       contexts: ['link', 'video', 'audio'],
+    });
+    chrome.contextMenus.create({
+      id: 'sp-grab-links',
+      title: 'Grab links with Spool',
+      contexts: ['page', 'selection', 'image', 'link'],
     });
     chrome.contextMenus.create({
       id: 'sp-download-all',
@@ -1188,6 +1247,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
       { url: targetUrl, title: tab?.title, pageUrl: tab?.url, format: inferFormat(targetUrl, '') },
       { mode: info.menuItemId === 'sp-download-audio' ? 'audio' : 'video' }
     );
+  } else if (info.menuItemId === 'sp-grab-links' && tab?.id != null) {
+    void grabLinks(tab).then((res) => {
+      if (!res.ok) chrome.tabs.sendMessage(tab.id, { type: 'GRAB_FLASH', text: res.error }, { frameId: 0 }).catch(() => {});
+    });
   } else if (info.menuItemId === 'sp-download-all' && tab?.id != null) {
     void getStoredStreams(tab.id).then((streams) => streams.forEach((s) => void startDownload(s)));
   }
@@ -1334,6 +1397,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       appSend({ type: 'skip_site', host: msg.site, skip: !msg.on });
       sendResponse({ ok: true });
     })();
+    return true;
+  }
+
+  if (msg.type === 'GRAB_LINKS' && msg.tabId != null) {
+    chrome.tabs.get(msg.tabId, (tab) => {
+      void chrome.runtime.lastError;
+      void grabLinks(tab).then(sendResponse);
+    });
     return true;
   }
 

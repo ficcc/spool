@@ -369,7 +369,7 @@
     const now = Date.now();
     return tabJobs.filter((j) => {
       if (dismissedJobs.has(j.id)) return false;
-      if (['starting', 'downloading', 'saving', 'pending', 'paused', 'scheduled'].includes(j.status)) return true;
+      if (['starting', 'downloading', 'saving', 'pending', 'paused', 'scheduled', 'queued'].includes(j.status)) return true;
       if (!finishedSeen.has(j.id)) finishedSeen.set(j.id, now);
       // Finished cards stay for 20 s, errors until closed.
       return j.status === 'error' || now - finishedSeen.get(j.id) < 20000;
@@ -378,6 +378,7 @@
 
   function jobLine(j) {
     if (j.status === 'pending') return 'Waiting for you in Spool: choose the quality and press Start';
+    if (j.status === 'queued') return 'Waiting its turn in Spool';
     if (j.status === 'paused') return j.size ? `Paused at ${formatSize(j.downloaded)} of ${formatSize(j.size)}` : 'Paused';
     if (j.status === 'scheduled') return j.startAt ? `Starts ${new Date(j.startAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Scheduled';
     if (j.status === 'error') return j.error || 'Download failed';
@@ -550,6 +551,15 @@
     } else if (msg.type === 'TAB_STREAMS_UPDATED') {
       detectedStreams = Array.isArray(msg.streams) ? msg.streams : [];
       renderOverlay(false);
+    } else if (msg.type === 'COLLECT_LINKS' && isTop) {
+      // "Grab links with Spool": the files this page links to or shows (see links.js).
+      try {
+        sendResponse({ ok: true, url: location.href, title: document.title, items: self.spoolCollectLinks(document, location.href) });
+      } catch (e) {
+        sendResponse({ ok: false, error: String(e && e.message ? e.message : e) });
+      }
+    } else if (msg.type === 'GRAB_FLASH' && isTop) {
+      showFlash(msg.text || '', 6000);
     } else if (msg.type === 'SCAN_NOW') {
       panelSettings.dismissed = false;
       reported.clear();
