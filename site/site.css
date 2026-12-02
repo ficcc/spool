@@ -150,7 +150,13 @@ section { padding-top: clamp(120px, 14vw, 200px); }
 .choice .q { font: 700 var(--s-name)/1 var(--display); letter-spacing: -0.045em; }
 .choice .mid { align-self: center; display: grid; gap: 16px; justify-items: center; }
 .choice .two { display: flex; align-items: center; gap: 28px; }
-.choice .two span { color: #000; }
+/* the "or" between the buttons (not the button's own label, which stays white on black) */
+.choice .two > span { color: #000; }
+/* the other systems, under the two buttons */
+.choice .others { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.choice .others .lead { color: #000; margin-right: 4px; }
+.choice .others .btn { height: 40px; padding: 0 16px; font-size: 15px; background: transparent; color: #000; box-shadow: inset 0 0 0 1.5px #000; }
+.choice .others .btn:hover { background: rgba(0, 0, 0, .1); }
 .btn.dark { background: #000; color: #fff; }
 .btn.dark:hover { background: #262626; }
 .choice .mid p { color: #000; max-width: 52ch; }
