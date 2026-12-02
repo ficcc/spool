@@ -264,7 +264,9 @@ $('btnGrab').addEventListener('click', async () => {
   btn.textContent = 'Grab links';
   const box = $('helperBox');
   box.className = 'helper warn';
-  box.textContent = (res && res.error) || 'Spool could not grab the links on this page.';
+  // No answer at all: this copy of the extension is still running its old background script
+  // (the popup's files are read fresh, the background only updates on reload).
+  box.textContent = (res && res.error) || 'The Spool extension needs reloading: open chrome://extensions and press the reload arrow on Spool, then try again.';
   box.hidden = false;
 });
 $('btnOpenApp').addEventListener('click', () => void send({ type: 'OPEN_APP' }).then(() => window.close()));

@@ -160,6 +160,11 @@ async fn handle_client<S: AsyncRead + AsyncWrite + Send + 'static>(pipe: S) {
                 };
                 send(reply);
             }
+            "grab_failed" => {
+                let tab_id = msg.get("tabId").cloned().unwrap_or(Value::Null);
+                let error = msg.get("error").and_then(Value::as_str).unwrap_or("Spool could not read this page.").to_string();
+                let _ = c.app.emit("grab-failed", json!({ "tabId": tab_id, "error": error }));
+            }
             "pause" => core::pause(&job_id),
             "resume" => core::resume(&job_id),
             "cancel" => core::cancel(&job_id),

@@ -254,6 +254,19 @@ pub fn open(req: GrabRequest) -> Result<String, String> {
         return Err("No files on this page to grab.".into());
     }
     let c = core().clone();
+    // The same page asked for twice in a moment (two copies of the extension both answering, or
+    // a double click): show the window already open for it.
+    let recent = store()
+        .sessions
+        .lock()
+        .unwrap()
+        .values()
+        .find(|s| s.page_url == req.page_url && now_ms().saturating_sub(s.created) < 5_000)
+        .map(|s| s.id.clone());
+    if let Some(id) = recent {
+        crate::open_grab_window(&c.app, &id);
+        return Ok(id);
+    }
     let id = format!("g{}", now_ms());
     let mut seen = HashSet::new();
     let items: Vec<GrabItem> = req

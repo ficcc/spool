@@ -58,6 +58,12 @@ pub fn open_download_window(app: &AppHandle, job_id: &str) {
 /// The "Grab links" window for a list of files the extension found on a page.
 pub fn open_grab_window(app: &AppHandle, grab_id: &str) {
     let label = format!("grab-{grab_id}");
+    if let Some(w) = app.get_webview_window(&label) {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
     let app2 = app.clone();
     let id = grab_id.to_string();
     tauri::async_runtime::spawn(async move {
@@ -239,6 +245,17 @@ fn grab_download(app: AppHandle, id: String, request: grab::GrabDownload) -> Res
         let _ = w.close();
     }
     Ok(n)
+}
+
+/// "Grab links" on a tab in the main window: the extension lists that page's files and Spool
+/// opens its Grab links window (or the extension says why it couldn't: "grab-failed").
+#[tauri::command]
+fn grab_tab(tab_id: i64) -> Result<(), String> {
+    if !core().hub.connected() {
+        return Err("The browser extension isn't connected.".into());
+    }
+    core().hub.broadcast(&serde_json::json!({ "type": "grab_tab", "tabId": tab_id }));
+    Ok(())
 }
 
 #[tauri::command]
@@ -541,6 +558,7 @@ pub fn run() {
             app_info,
             get_grab,
             grab_download,
+            grab_tab,
             start_now
         ])
         .build(tauri::generate_context!())

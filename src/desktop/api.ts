@@ -217,6 +217,8 @@ export const api = {
   grab: (id: string) => call<GrabSession | null>('get_grab', { id }),
   grabDownload: (id: string, request: { items: string[]; dir: string; atOnce: number }) => call<number>('grab_download', { id, request }),
   startNow: (id: string) => call<void>('start_now', { id }),
+  /** Asks the browser extension to list the files on that tab's page (Spool opens Grab links). */
+  grabTab: (tabId: number) => call<void>('grab_tab', { tabId }),
 };
 
 export function on<T>(event: string, fn: (payload: T) => void): () => void {

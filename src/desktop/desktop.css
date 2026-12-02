@@ -364,3 +364,8 @@ table.list { width: 100%; border-collapse: collapse; }
   .grab { grid-template-columns: 1fr; overflow-y: auto; }
   .grab-list { overflow: visible; }
 }
+
+/* Grab links in the main window: the pages open in the browser */
+.grabtabs td { height: 64px; }
+.favtile { display: grid; place-items: center; color: var(--faint); }
+.favtile img { width: 20px; height: 20px; object-fit: contain; }

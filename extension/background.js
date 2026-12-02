@@ -674,6 +674,14 @@ async function onAppMessage(msg) {
     });
   } else if (msg.type === 'rescan_tab' && msg.tabId != null) {
     chrome.tabs.sendMessage(msg.tabId, { type: 'SCAN_NOW' }).catch(() => {});
+  } else if (msg.type === 'grab_tab' && msg.tabId != null) {
+    // "Grab links" on a tab in Spool's main window
+    chrome.tabs.get(msg.tabId, (tab) => {
+      void chrome.runtime.lastError;
+      void grabLinks(tab).then((res) => {
+        if (!res.ok) appSend({ type: 'grab_failed', tabId: msg.tabId, error: res.error });
+      });
+    });
   }
 }
 

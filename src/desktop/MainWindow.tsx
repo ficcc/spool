@@ -23,7 +23,7 @@ import { Lanes, Thumb } from './parts';
 import { FileTile, Icon, type IconName } from './icons';
 import { SettingsView } from './SettingsView';
 
-type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'video' | 'audio' | 'file' | 'tabs' | 'settings';
+type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'video' | 'audio' | 'file' | 'tabs' | 'grab' | 'settings';
 
 const VIEW_TITLE: Record<View, string> = {
   all: 'Downloads',
@@ -36,6 +36,7 @@ const VIEW_TITLE: Record<View, string> = {
   audio: 'Music',
   file: 'Files',
   tabs: 'Videos in my tabs',
+  grab: 'Grab links',
   settings: 'Settings',
 };
 
@@ -237,6 +238,7 @@ export function MainWindow() {
           {nav('file', 'files', 'Files')}
           <div className="navgroup">Browser</div>
           {nav('tabs', 'tabs', 'Videos in my tabs')}
+          {nav('grab', 'grab', 'Grab links')}
         </nav>
         <nav className="nav foot">{nav('settings', 'settings', 'Settings')}</nav>
       </aside>
@@ -291,6 +293,12 @@ export function MainWindow() {
                     </p>
                   </div>
                   <div className="actions">
+                    {view !== 'grab' && (
+                      <button className="btn" onClick={() => setView('grab')} title="List the files on a page open in your browser and pick which to download">
+                        <Icon name="grab" />
+                        Grab links
+                      </button>
+                    )}
                     <button className="btn" onClick={() => void api.openFolder()}>
                       <Icon name="folder" />
                       Open folder
@@ -347,9 +355,11 @@ export function MainWindow() {
                   </div>
                 )}
 
-                <div className={`cols ${view === 'tabs' ? 'single' : ''}`}>
+                <div className={`cols ${view === 'tabs' || view === 'grab' ? 'single' : ''}`}>
                   <div>
-                    {view === 'tabs' ? (
+                    {view === 'grab' ? (
+                      <GrabTabsView tabs={tabs} extOnline={extOnline} />
+                    ) : view === 'tabs' ? (
                       <TabsView tabs={tabs} extOnline={extOnline} />
                     ) : (
                       <>
@@ -449,7 +459,7 @@ export function MainWindow() {
                       </>
                     )}
                   </div>
-                  {view !== 'tabs' && sel && <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />}
+                  {view !== 'tabs' && view !== 'grab' && sel && <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />}
                 </div>
               </>
             )}
@@ -766,6 +776,104 @@ function BrowserStrip({ tabs, total, onMore }: { tabs: Tab[]; total: number; onM
         })}
       </div>
     </section>
+  );
+}
+
+/** Grab links: the pages open in the browser, each with a button that lists its files. */
+function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean }) {
+  const [opening, setOpening] = useState<number | null>(null);
+  const [failed, setFailed] = useState<Record<number, string>>({});
+  useEffect(
+    () =>
+      on<{ tabId: number; error: string }>('grab-failed', (e) => {
+        setOpening(null);
+        setFailed((f) => ({ ...f, [e.tabId]: e.error }));
+      }),
+    []
+  );
+  // the button shows "Opening…" until the window appears (or a few seconds pass)
+  useEffect(() => {
+    if (opening == null) return;
+    const t = setTimeout(() => setOpening(null), 6000);
+    return () => clearTimeout(t);
+  }, [opening]);
+
+  if (!extOnline && !tabs) {
+    return (
+      <div className="empty" style={{ textAlign: 'left' }}>
+        <b>Connect your browser</b>
+        Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension: open chrome://extensions, turn on Developer mode, click Load unpacked and choose the extension folder.
+        <div style={{ marginTop: 14 }}>
+          <button className="btn primary" onClick={() => void api.openExtensionFolder()}>
+            Show the extension folder
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const pages = (tabs || []).filter((t) => /^https?:/i.test(t.url)).sort((a, b) => Number(b.active) - Number(a.active));
+  const grab = (t: Tab) => {
+    setFailed((f) => {
+      const next = { ...f };
+      delete next[t.tabId];
+      return next;
+    });
+    setOpening(t.tabId);
+    void api.grabTab(t.tabId);
+  };
+  return (
+    <>
+      <div className="notebox" style={{ marginTop: 0, marginBottom: 16 }}>
+        <b>Pick a page open in your browser.</b> Spool lists every file on it (documents, archives, pictures, videos) and you tick the ones to download. In Chrome you can also right-click any page and choose <b>Grab links with Spool</b>.
+      </div>
+      {pages.length === 0 ? (
+        <div className="empty">
+          <b>No web pages open</b>
+          Open the page with the files in your browser; it shows up here.
+        </div>
+      ) : (
+        <table className="list grabtabs">
+          <thead>
+            <tr>
+              <th>Page</th>
+              <th className="act" aria-label="Grab" />
+            </tr>
+          </thead>
+          <tbody>
+            {pages.map((t) => (
+              <tr key={t.tabId} className="row">
+                <td>
+                  <div className="who">
+                    <span className="gthumb favtile">{t.favIconUrl ? <img src={t.favIconUrl} alt="" width={20} height={20} /> : <Icon name="tabs" />}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="name">{t.title || host(t.url)}</div>
+                      {failed[t.tabId] ? (
+                        <div className="why">{failed[t.tabId]}</div>
+                      ) : (
+                        <div className="sub">
+                          {host(t.url)}
+                          {t.active ? ' · the tab you are on' : ''}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </td>
+                <td className="act">
+                  <div>
+                    <button className="btn text sm" onClick={() => void api.focusTab(t.tabId)}>
+                      Go to tab
+                    </button>
+                    <button className={`btn sm ${t.active ? 'primary' : ''}`} disabled={opening === t.tabId} onClick={() => grab(t)}>
+                      {opening === t.tabId ? 'Opening…' : 'Grab links'}
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   );
 }
 
