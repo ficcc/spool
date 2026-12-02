@@ -21,11 +21,29 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+/// Brings a window in front of the browser. Windows doesn't let an app in the background take
+/// the focus, so the window goes on top for a moment (which it does allow) and then back to
+/// normal, unless the person had pinned it on top.
+pub fn bring_forward(w: &tauri::WebviewWindow) {
+    let _ = w.show();
+    let _ = w.unminimize();
+    let pinned = w.is_always_on_top().unwrap_or(false);
+    if !pinned {
+        let _ = w.set_always_on_top(true);
+    }
+    let _ = w.set_focus();
+    if !pinned {
+        let w2 = w.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            let _ = w2.set_always_on_top(false);
+        });
+    }
+}
+
 pub fn show_main_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        bring_forward(&w);
     }
 }
 
@@ -33,9 +51,7 @@ pub fn show_main_window(app: &AppHandle) {
 pub fn open_download_window(app: &AppHandle, job_id: &str) {
     let label = format!("dl-{job_id}");
     if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        bring_forward(&w);
         return;
     }
     let app2 = app.clone();
@@ -51,7 +67,9 @@ pub fn open_download_window(app: &AppHandle, job_id: &str) {
             .resizable(true)
             .center()
             .focused(true);
-        let _ = with_title_bar(builder).build();
+        if let Ok(w) = with_title_bar(builder).build() {
+            bring_forward(&w);
+        }
     });
 }
 
@@ -59,9 +77,7 @@ pub fn open_download_window(app: &AppHandle, job_id: &str) {
 pub fn open_grab_window(app: &AppHandle, grab_id: &str) {
     let label = format!("grab-{grab_id}");
     if let Some(w) = app.get_webview_window(&label) {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+        bring_forward(&w);
         return;
     }
     let app2 = app.clone();
@@ -75,7 +91,9 @@ pub fn open_grab_window(app: &AppHandle, grab_id: &str) {
             .resizable(true)
             .center()
             .focused(true);
-        let _ = with_title_bar(builder).build();
+        if let Ok(w) = with_title_bar(builder).build() {
+            bring_forward(&w);
+        }
     });
 }
 
