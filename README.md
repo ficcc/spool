@@ -8,7 +8,7 @@
   <a href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe"><strong>Download for Windows</strong></a> ·
   <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.dmg"><strong>macOS</strong></a> ·
   <a href="https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage"><strong>Linux</strong></a> ·
-  <a href="https://ficcc.github.io/spool/extension.html">Add the browser extension</a> ·
+  <a href="https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep">Add the browser extension</a> ·
   <a href="https://ficcc.github.io/spool/">Website</a> ·
   <a href="https://ficcc.github.io/spool/privacy.html">Privacy</a>
 </p>
@@ -24,7 +24,7 @@
 - **Every download gets its own window**: confirm the name, quality, folder and connections, then watch it there or hide it to the tray.
 - **Schedule** a download for later, and start Spool when you sign in so schedules run.
 - **Your login comes along.** Files you can open in the browser download too: the site's cookies go with that one download and are never stored.
-- **Asks before it updates.** Each time it opens, Spool checks for a newer yt-dlp and asks. Nothing installs by itself.
+- **Asks before it updates.** When it opens, and twice a day while it runs, Spool checks for a new version of itself and of yt-dlp, and asks. Nothing installs by itself; a Spool update installs in a few seconds, and downloads running at the time carry on after it.
 
 ## Install
 
@@ -34,7 +34,7 @@
    - **Linux** (64-bit Intel or AMD): [`Spool.deb`](https://github.com/ficcc/spool/releases/latest/download/Spool.deb) for Debian and Ubuntu (`sudo apt install ./Spool.deb`), or [`Spool.AppImage`](https://github.com/ficcc/spool/releases/latest/download/Spool.AppImage) for other distributions (`chmod +x Spool.AppImage`, then run it). The tray icon needs libayatana-appindicator, which most desktops have.
 
    The macOS and Linux versions are newer than the Windows one. If something doesn't work, [open an issue](https://github.com/ficcc/spool/issues).
-2. Open Spool once, so your browsers learn where it is. Then add the browser extension: download [`spool-extension.zip`](https://github.com/ficcc/spool/releases/latest/download/spool-extension.zip), extract it, open `edge://extensions` or `chrome://extensions`, turn on **Developer mode** and drag the folder onto the page. The [step-by-step guide](https://ficcc.github.io/spool/extension.html) has pictures.
+2. Open Spool once, so your browsers learn where it is. Then add the browser extension from the [Chrome Web Store](https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep) (it works in Chrome, Edge and Brave, and updates itself). The store version leaves out YouTube, Instagram and the other big video sites; for those, load the full [`spool-extension.zip`](https://github.com/ficcc/spool/releases/latest/download/spool-extension.zip) in Developer mode instead. The [step-by-step guide](https://ficcc.github.io/spool/extension.html) has pictures.
 3. The first time Spool opens, it offers to set up its video tools (yt-dlp, ffmpeg and a small JavaScript runtime). Nothing downloads until you say yes. Plain files work without them.
 
 Spool used to be called StreamPulse. Installing Spool removes StreamPulse first and keeps your downloads list and settings.

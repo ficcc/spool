@@ -4,7 +4,10 @@ Each release's notes are taken from its section here by the release workflow.
 
 ## Unreleased
 
-Videos from the big sites download whole. This updates the browser extension only.
+Spool now updates itself, and videos from the big sites download whole. Install this version by hand, once: from now on, Spool offers each new version itself.
+
+- **Updates:** when a new version of Spool is out, the main window (and the tray menu) says so. Press **Install and restart**: it downloads, installs in a few seconds, and Spool opens again, with any downloads that were running carrying on. **Later** hides it until Spool next opens. Spool checks when it opens and twice a day while it runs; switch this off in Settings, where **Check now** also is. Each update is signed, and Spool installs only updates signed by the project. On Linux, the AppImage updates itself; a .deb install is told about the new version and offered the download.
+- **The browser extension is on the [Chrome Web Store](https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep)**, for Chrome, Edge and Brave, and updates itself from there. Spool's "Browser not connected" button and its Settings now open the store page. The store version leaves out YouTube, Instagram and the other big video sites; the full version still loads from its folder in Developer mode. When the extension you loaded from a folder is older than Spool, the main window says so and how to reload it.
 
 - **Facebook, TikTok, X, Twitch, Dailymotion, Vimeo, SoundCloud and Bandcamp:** the video (or track) you're watching is listed once, by its page link, as "Facebook · best quality" and so on, and saves as one file with picture and sound at the best quality the site offers, with your login for that site. In a Facebook, TikTok or X feed, each video you play is listed by its post. Before, these sites listed nothing (most Facebook videos, Twitch clips, SoundCloud, Bandcamp), or a long list of pieces that saved without sound, with adverts among them.
 - **Twitch live channels** list only the live stream, not the adverts before it.

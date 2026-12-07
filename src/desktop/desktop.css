@@ -136,6 +136,7 @@ h1 { font: 600 20px/28px var(--font-display); margin: 0; }
 .notice .txt b { font-weight: 600; display: block; }
 .notice .txt span { color: var(--muted); font-size: 13px; }
 .notice.warn { background: #1c1410; }
+.notice.update { box-shadow: inset 3px 0 0 var(--accent); }
 .notice .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #444; border-top-color: #fff; animation: sp-spin .8s linear infinite; flex: none; }
 @keyframes sp-spin { to { transform: rotate(360deg); } }
 

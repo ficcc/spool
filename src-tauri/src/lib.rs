@@ -9,6 +9,7 @@ mod probe;
 pub mod register;
 mod settings;
 mod tools;
+mod update;
 mod util;
 
 use crate::core::{core, ConfirmRequest, StartRequest};
@@ -157,7 +158,9 @@ pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
     let active: Vec<&jobs::Job> = all.iter().filter(|j| RUNNING.contains(&j.status.as_str()) || j.status == "paused").take(8).collect();
     let running = active.iter().filter(|j| RUNNING.contains(&j.status.as_str())).count();
     let lines: Vec<String> = active.iter().map(|j| tray_line(j)).collect();
-    let shape = format!("{}|{}", running > 0, active.iter().map(|j| j.id.as_str()).collect::<Vec<_>>().join(","));
+    let update = update::status();
+    let offer = if update.available.is_empty() { String::new() } else { format!("Install Spool {}…", update.available) };
+    let shape = format!("{}|{}|{offer}", running > 0, active.iter().map(|j| j.id.as_str()).collect::<Vec<_>>().join(","));
     let tip = match running {
         0 if active.is_empty() => "Spool".to_string(),
         0 => format!("Spool · {} paused", active.len()),
@@ -194,6 +197,9 @@ pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
             } else {
                 menu.append(&MenuItem::with_id(app, "resumeall", "Resume all", true, None::<&str>)?)?;
             }
+        }
+        if !offer.is_empty() {
+            menu.append(&MenuItem::with_id(app, "update", &offer, true, None::<&str>)?)?;
         }
         menu.append(&MenuItem::with_id(app, "open", "Open Spool", true, None::<&str>)?)?;
         menu.append(&MenuItem::with_id(app, "folder", "Open downloads folder", true, None::<&str>)?)?;
@@ -428,6 +434,39 @@ fn set_settings(settings: Settings) -> Settings {
 }
 
 #[tauri::command]
+fn app_update_status() -> update::UpdateStatus {
+    update::status()
+}
+
+#[tauri::command]
+async fn check_app_update(app: AppHandle) -> update::UpdateStatus {
+    update::check(&app, false).await
+}
+
+#[tauri::command]
+async fn install_app_update(app: AppHandle) -> Result<(), String> {
+    update::install(app).await
+}
+
+#[tauri::command]
+fn open_releases_page() {
+    util::open_url(update::RELEASES_PAGE);
+}
+
+/// Spool's page on the Chrome Web Store, where the extension is added from (Edge and Brave too).
+#[tauri::command]
+fn open_store_page() {
+    util::open_url("https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep");
+}
+
+/// The browser extension that last said hello: its version, and how it was added ("normal" from
+/// a store, "development" from a folder).
+#[tauri::command]
+fn extension_info() -> Option<Value> {
+    core().hub.info()
+}
+
+#[tauri::command]
 fn app_info() -> Value {
     serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "downloadDir": core::download_dir(core()).display().to_string() })
 }
@@ -436,6 +475,14 @@ fn app_info() -> Value {
 
 pub fn run() {
     let background = std::env::args().any(|a| a == "--background");
+    let mut context = tauri::generate_context!();
+    // A test copy pointed at an update server on this computer (STREAMPULSE_UPDATE_URL) may use
+    // plain http; everything else must be https.
+    if std::env::var("STREAMPULSE_UPDATE_URL").map(|u| u.starts_with("http://127.0.0.1:")).unwrap_or(false) {
+        if let Some(Value::Object(updater)) = context.config_mut().plugins.0.get_mut("updater") {
+            updater.insert("dangerousInsecureTransportProtocol".into(), Value::Bool(true));
+        }
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == "--background") {
@@ -443,6 +490,7 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
             let tools = Arc::new(tools::Tools::new());
@@ -473,12 +521,21 @@ pub fn run() {
             // On every start: see what is installed, then (if wanted) look for updates. Nothing is
             // downloaded here; the window asks the person first.
             let check = c.settings.get().check_updates_on_open;
+            let updated_app = handle.clone();
             tauri::async_runtime::spawn(async move {
                 tools.detect().await;
+                // what was downloading when Spool updated itself carries on, and the window
+                // comes up to say Spool was updated
+                if update::resume_after_update() {
+                    update::mark_just_updated(&updated_app);
+                    show_main_window(&updated_app);
+                }
                 if check {
                     tools.check_updates().await;
                 }
             });
+            // Spool's own updates: checked now and twice a day, installed only when asked.
+            update::spawn_checker(handle.clone());
 
             // Tray icon: downloads keep going when the windows are closed or hidden. Its menu is
             // filled in by refresh_tray as downloads come and go.
@@ -492,7 +549,7 @@ pub fn run() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => show_main_window(app),
+                    "open" | "update" => show_main_window(app),
                     "folder" => open_download_folder(),
                     "quit" => app.exit(0),
                     "pauseall" => pause_all(),
@@ -577,9 +634,15 @@ pub fn run() {
             get_grab,
             grab_download,
             grab_tab,
-            start_now
+            start_now,
+            app_update_status,
+            check_app_update,
+            install_app_update,
+            open_releases_page,
+            open_store_page,
+            extension_info
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Spool")
         .run(|_app, _event| {
             // macOS: clicking the Dock icon brings back the main window after it was closed to

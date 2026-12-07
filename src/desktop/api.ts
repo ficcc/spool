@@ -182,6 +182,38 @@ export interface ConfirmRequest {
   limit: boolean;
 }
 
+/** Spool's own updates (src-tauri/src/update.rs). */
+export interface AppUpdate {
+  current: string;
+  /** the newer version on offer, or '' */
+  available: string;
+  notes: string;
+  /** false for a Linux .deb install: offer the releases page instead */
+  canInstall: boolean;
+  state: '' | 'checking' | 'uptodate' | 'downloading' | 'installing' | 'error';
+  downloaded: number;
+  total: number;
+  error: string;
+  checkedAt: number;
+  justUpdated: boolean;
+}
+
+/** What the browser extension said about itself: installType "normal" (a store) or "development" (a folder). */
+export interface ExtensionInfo {
+  version: string;
+  installType: string;
+}
+
+/** True when version a is older than b ("1.0.4" < "1.0.5"). */
+export function olderVersion(a: string, b: string): boolean {
+  const pa = a.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(/[.-]/).map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) < (pb[i] ?? 0);
+  }
+  return false;
+}
+
 const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(cmd, args);
 
 export const api = {
@@ -219,6 +251,12 @@ export const api = {
   startNow: (id: string) => call<void>('start_now', { id }),
   /** Asks the browser extension to list the files on that tab's page (Spool opens Grab links). */
   grabTab: (tabId: number) => call<void>('grab_tab', { tabId }),
+  appUpdate: () => call<AppUpdate>('app_update_status'),
+  checkAppUpdate: () => call<AppUpdate>('check_app_update'),
+  installAppUpdate: () => call<void>('install_app_update'),
+  openReleases: () => call<void>('open_releases_page'),
+  openStore: () => call<void>('open_store_page'),
+  extensionInfo: () => call<ExtensionInfo | null>('extension_info'),
 };
 
 export function on<T>(event: string, fn: (payload: T) => void): () => void {

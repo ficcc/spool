@@ -581,7 +581,18 @@ function connectApp() {
     appPending.clear();
     scheduleAppRetry();
   });
-  appPort.postMessage({ type: 'hello', version: chrome.runtime.getManifest().version });
+  // The version, and how this copy was added ("normal" from a store, "development" from a
+  // folder), so the app can say when a folder copy is older than the app.
+  const port = appPort;
+  const hello = (installType) => {
+    try {
+      port.postMessage({ type: 'hello', version: chrome.runtime.getManifest().version, installType });
+    } catch {
+      // the app went away meanwhile
+    }
+  };
+  if (chrome.management?.getSelf) chrome.management.getSelf().then((me) => hello(me.installType), () => hello(''));
+  else hello('');
 }
 
 function scheduleAppRetry() {

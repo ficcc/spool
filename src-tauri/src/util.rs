@@ -177,6 +177,11 @@ pub fn open_path(path: &Path) {
     let _ = std::process::Command::new(program).arg(path).spawn();
 }
 
+/// Opens a web address in the default browser.
+pub fn open_url(url: &str) {
+    open_path(Path::new(url));
+}
+
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
