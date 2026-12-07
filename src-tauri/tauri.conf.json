@@ -53,5 +53,16 @@
     "resources": {
       "../extension/": "extension/"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJGMEQyMkYwQTRBRUNDQjEKUldTeHpLNms4Q0lOTHpFTmZuQzU4NEo4SDlKWnFtc013cG40NEZDU1J6ZDlQdnlvSTRadEVhb0QK",
+      "endpoints": [
+        "https://github.com/ficcc/spool/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -18,10 +18,14 @@ Nothing downloads until you press **Set up now**. Plain files download without t
 
 ## 2. Add the extension
 
-1. Open `edge://extensions` (or `chrome://extensions`).
+1. Open Spool on the [Chrome Web Store](https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep) and press **Add to Chrome**. In Edge, first press **Allow extensions from other stores** at the top of the page.
+2. Pin Spool so its icon stays visible. The app's top bar then says **Browser connected**.
+
+The store version updates itself. It leaves out YouTube, Instagram, Facebook, TikTok, X, Twitch, Dailymotion, Vimeo, SoundCloud and Bandcamp. For those, load the full version instead:
+
+1. Open `edge://extensions` (or `chrome://extensions`) and remove the store version if you added it.
 2. Turn on **Developer mode**.
 3. Click **Load unpacked** and choose the `extension` folder inside the Spool install folder. The app's **Settings → Show its folder** button opens it for you.
-4. Pin Spool so its icon stays visible. The app's top bar then says **Browser connected**.
 
 If you had the older StreamPulse extension loaded, remove it first.
 

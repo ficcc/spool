@@ -193,6 +193,11 @@ section { padding-top: clamp(120px, 14vw, 200px); }
 .doc p + p { margin-top: 14px; }
 .doc strong { color: var(--ink); font-weight: 600; }
 .doc ul { padding-left: 1.1em; margin: 14px 0 0; }
+.doc .body > ol { padding-left: 1.3em; margin: 14px 0 0; }
+.doc .body > figure { margin: 24px 0; }
+.doc .body > figure img { border-radius: 12px; background: var(--surface); }
+.doc .body > figure figcaption { color: var(--faint); font-size: var(--s-small); margin-top: 10px; }
+.doc .body > ol + figure + p, .doc .body > p + ol { margin-top: 14px; }
 .doc li + li { margin-top: 8px; }
 .doc code, .doc kbd { font: 500 .92em var(--font); background: var(--raised); color: var(--ink); padding: .12em .45em; border-radius: 6px; }
 

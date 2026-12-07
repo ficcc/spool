@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AppVersionRow } from './AppUpdate';
 import { api, type Settings, type ToolsStatus } from './api';
 import { startAtLogin } from './platform';
 
@@ -172,11 +173,16 @@ export function SettingsView({
         <div className="setrow">
           <div className="l">
             <b>The extension</b>
-            <span>Load it in edge://extensions or chrome://extensions with Developer mode on, then Load unpacked.</span>
+            <span>Add it from the Chrome Web Store, in Chrome, Edge or Brave. For YouTube, Instagram and the other big video sites, load the full version from its folder instead, in your browser's extensions page with Developer mode on.</span>
           </div>
-          <button className="btn" onClick={() => void api.openExtensionFolder()}>
-            Show its folder
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+            <button className="btn" onClick={() => void api.openStore()}>
+              Chrome Web Store
+            </button>
+            <button className="btn" onClick={() => void api.openExtensionFolder()}>
+              Show its folder
+            </button>
+          </div>
         </div>
       </section>
 
@@ -185,10 +191,11 @@ export function SettingsView({
           <h2>Updates and start-up</h2>
           <span className="num">Spool {info?.version}</span>
         </div>
+        <AppVersionRow />
         <div className="setrow">
           <div className="l">
-            <b>Check for updates when Spool opens</b>
-            <span>It always asks before installing anything.</span>
+            <b>Check for updates</b>
+            <span>For Spool and yt-dlp, when Spool opens and twice a day while it runs. It always asks before installing anything.</span>
           </div>
           <Switch on={settings.checkUpdatesOnOpen} label="Check for updates on open" onChange={(v) => save({ checkUpdatesOnOpen: v })} />
         </div>

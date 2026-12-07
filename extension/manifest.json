@@ -28,6 +28,7 @@
       ],
       "js": [
         "config.js",
+        "sites.js",
         "links.js",
         "content.js"
       ],

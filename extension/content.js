@@ -815,6 +815,48 @@
     }
   }
 
+  // ---- Facebook, TikTok, X, Twitch, Dailymotion, Vimeo, SoundCloud, Bandcamp (sites.js) ----
+  // The video on screen goes to Spool as its page link, like Instagram's: yt-dlp downloads it
+  // whole, picture and sound together, at the best quality.
+  const videoSites = self.spoolVideoSites;
+  const videoSite = videoSites && !self.SPOOL_STORE_BUILD ? videoSites.siteFor(location.hostname) : null;
+  let lastSiteKey = null;
+
+  function reportSiteVideo(hit, replace) {
+    const fromPage = replace ? hit.site.title(document.title) : '';
+    const title = fromPage && fromPage.toLowerCase() !== hit.site.name.toLowerCase() ? fromPage : `${hit.site.name} ${hit.site.needsVideo ? 'video' : 'track'}`;
+    safeSendMessage({ type: 'REPORT_PAGE_VIDEO', url: hit.url, title, replace, format: 'PAGE', site: hit.site.name });
+  }
+
+  // A video's own page: listed once it shows the video (a post may have none).
+  function checkVideoSite() {
+    const hit = videoSites.pageLink(location.href);
+    const ready = Boolean(hit && (!hit.site.needsVideo || document.querySelector('video')));
+    // The address is in the key too: an in-page address change can clear the tab's list, so
+    // the video is told again.
+    const key = ready ? `${hit.url}|${document.title}|${location.href}` : '';
+    if (key === lastSiteKey) return;
+    lastSiteKey = key;
+    if (ready) reportSiteVideo(hit, true);
+  }
+
+  // A feed: a video that starts playing is listed by its post's own link.
+  function onSiteVideoPlay(e) {
+    const media = e.target;
+    if (!(media instanceof HTMLMediaElement) || !videoSite.feed) return;
+    const here = videoSites.pageLink(location.href);
+    for (let el = media.parentElement, depth = 0; el && el !== document.body && depth < 30; el = el.parentElement, depth++) {
+      for (const a of el.querySelectorAll(videoSite.feed)) {
+        const hit = videoSites.pageLink(a.getAttribute('href'), location.href);
+        if (hit) {
+          if (!here || hit.url !== here.url) reportSiteVideo(hit, false);
+          return;
+        }
+      }
+      if (el.tagName === 'ARTICLE' || el.getAttribute('role') === 'article') return;
+    }
+  }
+
   let initialized = false;
   function init() {
     if (initialized) return;
@@ -829,6 +871,11 @@
       checkInstagram();
       setInterval(checkInstagram, 1000); // Instagram changes pages without reloading
       document.addEventListener('play', onInstagramPlay, true);
+    }
+    if (videoSite && isTop) {
+      checkVideoSite();
+      setInterval(checkVideoSite, 1000); // these sites change pages without reloading
+      document.addEventListener('play', onSiteVideoPlay, true);
     }
 
     new MutationObserver(scheduleScan).observe(document.documentElement, {

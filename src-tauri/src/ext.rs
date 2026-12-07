@@ -33,6 +33,8 @@ pub fn pipe_name() -> String {
 pub struct ExtHub {
     clients: Mutex<Vec<UnboundedSender<String>>>,
     tabs: Mutex<Option<Value>>,
+    /// what the extension said about itself in its last hello (version, how it was added)
+    info: Mutex<Option<Value>>,
 }
 
 impl ExtHub {
@@ -49,6 +51,10 @@ impl ExtHub {
 
     pub fn tabs(&self) -> Option<Value> {
         self.tabs.lock().unwrap().clone()
+    }
+
+    pub fn info(&self) -> Option<Value> {
+        self.info.lock().unwrap().clone()
     }
 }
 
@@ -135,6 +141,14 @@ async fn handle_client<S: AsyncRead + AsyncWrite + Send + 'static>(pipe: S) {
         let job_id = msg.get("jobId").and_then(Value::as_str).unwrap_or("").to_string();
         match kind {
             "hello" | "ping" => {
+                if kind == "hello" {
+                    let info = json!({
+                        "version": msg.get("version").and_then(Value::as_str).unwrap_or(""),
+                        "installType": msg.get("installType").and_then(Value::as_str).unwrap_or(""),
+                    });
+                    *c.hub.info.lock().unwrap() = Some(info.clone());
+                    let _ = c.app.emit("ext-info", info);
+                }
                 let s = c.settings.get();
                 send(json!({ "type": "pong", "requestId": request_id, "app": "Spool", "version": env!("CARGO_PKG_VERSION") }));
                 send(json!({ "type": "settings", "catchDownloads": s.catch_downloads, "skipSites": s.skip_sites }));

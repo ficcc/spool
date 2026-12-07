@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { UpdateNotices } from './AppUpdate';
 import {
   api,
   bytes,
@@ -205,7 +206,7 @@ export function MainWindow() {
                 {allLimited ? `Limited to ${limitLabel}` : 'Full speed'}
               </button>
             )}
-            <button className="tb-chip" onClick={() => (extOnline ? setView('tabs') : void api.openExtensionFolder())} title={extOnline ? 'The browser extension is connected' : 'Add the Spool extension to Chrome or Edge'}>
+            <button className="tb-chip" onClick={() => (extOnline ? setView('tabs') : void api.openStore())} title={extOnline ? 'The browser extension is connected' : 'Add the Spool extension to Chrome or Edge'}>
               <span className={`dot ${extOnline ? '' : 'off'}`} />
               {extOnline ? 'Browser connected' : 'Browser not connected'}
             </button>
@@ -310,6 +311,7 @@ export function MainWindow() {
                   </div>
                 </div>
 
+                <UpdateNotices jobs={jobs} />
                 {pasteError && (
                   <div className="notice warn" role="alert">
                     <div className="txt">
@@ -802,10 +804,13 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
     return (
       <div className="empty" style={{ textAlign: 'left' }}>
         <b>Connect your browser</b>
-        Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension: open chrome://extensions, turn on Developer mode, click Load unpacked and choose the extension folder.
-        <div style={{ marginTop: 14 }}>
-          <button className="btn primary" onClick={() => void api.openExtensionFolder()}>
-            Show the extension folder
+        Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension. Add it from the Chrome Web Store, then come back here.
+        <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+          <button className="btn primary" onClick={() => void api.openStore()}>
+            Open the Chrome Web Store
+          </button>
+          <button className="btn" onClick={() => void api.openExtensionFolder()}>
+            Show the full version's folder
           </button>
         </div>
       </div>
@@ -882,10 +887,13 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
     return (
       <div className="empty" style={{ textAlign: 'left' }}>
         <b>Connect your browser</b>
-        Add the Spool extension to Chrome or Edge: open edge://extensions or chrome://extensions, turn on Developer mode, click Load unpacked and choose the extension folder.
-        <div style={{ marginTop: 14 }}>
-          <button className="btn primary" onClick={() => void api.openExtensionFolder()}>
-            Show the extension folder
+        Add the Spool extension to Chrome, Edge or Brave from the Chrome Web Store. For YouTube, Instagram and the other big video sites, load the full version from its folder instead, in your browser's extensions page with Developer mode on.
+        <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+          <button className="btn primary" onClick={() => void api.openStore()}>
+            Open the Chrome Web Store
+          </button>
+          <button className="btn" onClick={() => void api.openExtensionFolder()}>
+            Show the full version's folder
           </button>
         </div>
       </div>

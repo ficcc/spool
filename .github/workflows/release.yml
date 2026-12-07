@@ -81,13 +81,21 @@ jobs:
           New-Item -ItemType Directory -Force $tauri | Out-Null
           Move-Item (Join-Path $env:RUNNER_TEMP 'nsis/nsis-3.13') (Join-Path $tauri 'NSIS-3.13')
 
+      # Each build is also signed for Spool's updater (tauri.updater.conf.json turns that on; only
+      # here, so local builds need no key). The app only installs updates carrying this signature.
       - name: Build the app and installer
         if: runner.os != 'macOS'
-        run: npx tauri build
+        run: npx tauri build --config src-tauri/tauri.updater.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Build the app and disk image
         if: runner.os == 'macOS'
-        run: npx tauri build --target universal-apple-darwin
+        run: npx tauri build --target universal-apple-darwin --config src-tauri/tauri.updater.conf.json
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
       - name: Collect this system's files
         shell: pwsh
@@ -101,16 +109,34 @@ jobs:
             Copy-Item $from "$pub/$versioned"
             Copy-Item $from "$pub/$fixed"
           }
+          # what the updater downloads, under its versioned name, with its signature beside it
+          function ForUpdater($from, $versioned, [switch]$optional) {
+            if (-not (Test-Path "$from.sig")) {
+              if ($optional) { Write-Host "no updater signature for $from"; return }
+              throw "missing updater signature: $from.sig"
+            }
+            if (-not (Test-Path "$pub/$versioned")) { Copy-Item $from "$pub/$versioned" }
+            Copy-Item "$from.sig" "$pub/$versioned.sig"
+          }
           switch ('${{ matrix.name }}') {
             'windows' {
-              Publish "src-tauri/target/release/bundle/nsis/Spool_${v}_x64-setup.exe" "Spool_${v}_x64-setup.exe" 'Spool-setup.exe'
+              $exe = "src-tauri/target/release/bundle/nsis/Spool_${v}_x64-setup.exe"
+              Publish $exe "Spool_${v}_x64-setup.exe" 'Spool-setup.exe'
+              ForUpdater $exe "Spool_${v}_x64-setup.exe"
             }
             'macos' {
-              Publish "src-tauri/target/universal-apple-darwin/release/bundle/dmg/Spool_${v}_universal.dmg" "Spool_${v}_universal.dmg" 'Spool.dmg'
+              $bundle = 'src-tauri/target/universal-apple-darwin/release/bundle'
+              Publish "$bundle/dmg/Spool_${v}_universal.dmg" "Spool_${v}_universal.dmg" 'Spool.dmg'
+              ForUpdater "$bundle/macos/Spool.app.tar.gz" "Spool_${v}_universal.app.tar.gz"
             }
             'linux' {
-              Publish "src-tauri/target/release/bundle/appimage/Spool_${v}_amd64.AppImage" "Spool_${v}_amd64.AppImage" 'Spool.AppImage'
-              Publish "src-tauri/target/release/bundle/deb/Spool_${v}_amd64.deb" "Spool_${v}_amd64.deb" 'Spool.deb'
+              $appimage = "src-tauri/target/release/bundle/appimage/Spool_${v}_amd64.AppImage"
+              $deb = "src-tauri/target/release/bundle/deb/Spool_${v}_amd64.deb"
+              Publish $appimage "Spool_${v}_amd64.AppImage" 'Spool.AppImage'
+              Publish $deb "Spool_${v}_amd64.deb" 'Spool.deb'
+              ForUpdater $appimage "Spool_${v}_amd64.AppImage"
+              # a .deb install is only told about new versions (it offers the download page)
+              ForUpdater $deb "Spool_${v}_amd64.deb" -optional
             }
           }
           Get-ChildItem $pub | Format-Table Name, Length
@@ -164,8 +190,36 @@ jobs:
           $notes += "`n- **Windows:** run ``Spool-setup.exe``."
           $notes += "`n- **macOS** (Apple silicon and Intel): open ``Spool.dmg`` and drag Spool to Applications. The app is not signed by Apple, so the first time, right-click Spool in Applications and choose **Open**, then **Open** again."
           $notes += "`n- **Linux** (x86-64): ``Spool.deb`` for Debian and Ubuntu (``sudo apt install ./Spool.deb``), or ``Spool.AppImage`` for other distributions (make it executable, then run it)."
-          $notes += "`n`nThen add the browser extension: unzip ``spool-extension.zip`` and drag the folder onto edge://extensions or chrome://extensions with Developer mode on. Full guide: https://ficcc.github.io/spool/extension.html"
+          $notes += "`n`nThen add the browser extension from the Chrome Web Store: https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep . For YouTube, Instagram and the other big video sites, load the full ``spool-extension.zip`` in Developer mode instead. Guide: https://ficcc.github.io/spool/extension.html"
           Set-Content release/notes.md $notes
+
+          # latest.json: what Spool's updater reads from the newest published release
+          # (releases/latest/download/latest.json), so a draft is offered to no one until it's published.
+          $base = "https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}"
+          function Entry($file) {
+            $sig = "$pub/$file.sig"
+            if (-not (Test-Path $sig)) { return $null }
+            @{ url = "$base/$file"; signature = (Get-Content $sig -Raw).Trim() }
+          }
+          $platforms = [ordered]@{}
+          $win = Entry "Spool_${v}_x64-setup.exe"
+          $mac = Entry "Spool_${v}_universal.app.tar.gz"
+          $appimage = Entry "Spool_${v}_amd64.AppImage"
+          $deb = Entry "Spool_${v}_amd64.deb"
+          if (-not ($win -and $mac -and $appimage)) { throw 'an updater file or signature is missing' }
+          $platforms['windows-x86_64'] = $win
+          $platforms['windows-x86_64-nsis'] = $win
+          $platforms['darwin-aarch64'] = $mac
+          $platforms['darwin-x86_64'] = $mac
+          $platforms['darwin-aarch64-app'] = $mac
+          $platforms['darwin-x86_64-app'] = $mac
+          # AppImage only under its own name: a .deb copy must never be handed an AppImage
+          $platforms['linux-x86_64-appimage'] = $appimage
+          if ($deb) { $platforms['linux-x86_64-deb'] = $deb }
+          $summary = if ($m.Success) { $m.Groups[1].Value.Trim() } else { "Spool $v" }
+          [ordered]@{ version = $v; notes = $summary; pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); platforms = $platforms } |
+            ConvertTo-Json -Depth 5 | Set-Content "$pub/latest.json" -Encoding utf8NoBOM
+          Get-Content "$pub/latest.json"
 
       - uses: softprops/action-gh-release@v2
         with:
