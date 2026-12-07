@@ -2,6 +2,16 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## Unreleased
+
+Videos from the big sites download whole. This updates the browser extension only.
+
+- **Facebook, TikTok, X, Twitch, Dailymotion, Vimeo, SoundCloud and Bandcamp:** the video (or track) you're watching is listed once, by its page link, as "Facebook · best quality" and so on, and saves as one file with picture and sound at the best quality the site offers, with your login for that site. In a Facebook, TikTok or X feed, each video you play is listed by its post. Before, these sites listed nothing (most Facebook videos, Twitch clips, SoundCloud, Bandcamp), or a long list of pieces that saved without sound, with adverts among them.
+- **Twitch live channels** list only the live stream, not the adverts before it.
+- **Adverts** that pages play before or inside their videos are no longer listed, on any site.
+- **Reddit:** its videos are listed as one ordinary file again, with picture and sound, instead of as a stream that failed to save.
+- Vimeo videos that are locked against copying (DRM) aren't listed: no downloader can save them. Vimeo and Facebook only let some videos be downloaded when you're logged in to them.
+
 ## 1.0.4
 
 Grab links: pick files from a page and download them a few at a time. This release updates both the app and the browser extension: install the new Spool, then download the new `spool-extension.zip`, or if you loaded the extension from a folder, replace that folder and press the reload arrow on Spool in your browser's extensions page.

@@ -2,7 +2,7 @@
 // and runs downloads (plain files through the browser's download manager, HLS / DASH
 // streams through the offscreen engine).
 
-importScripts('config.js');
+importScripts('config.js', 'sites.js');
 const STORE_BUILD = Boolean(self.SPOOL_STORE_BUILD);
 const isYouTubeAddress = (u) => /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)(\/|$)/i.test(u || '');
 
@@ -15,7 +15,22 @@ const STREAM_HINT_RE = /(videoplayback|mime=video|mime=audio|playlist\.m3u8|mast
 // Pieces of a stream (HLS / DASH segments). They are fetched by the player in the hundreds
 // and are useless on their own, so they never go on the list: the playlist does.
 const SEGMENT_EXT_RE = /\.(ts|m4s|m4f|cmfv|cmfa|aac|vtt|webvtt|key)(\?|$|#)/i;
-const SEGMENT_PATH_RE = /(\/|[-_.])(seg|segment|chunk|frag|fragment)[-_]?\d+[^/]*$|\/range\/\d+-\d+|Fragments\(/i;
+const SEGMENT_PATH_RE = /(\/|[-_.])(seg|segment|chunk|frag|fragment)[-_]?\d+[^/]*$|\/range\/\d+-\d+|Fragments\(|\/segment\.mp4$/i;
+// Video adverts, played before or inside a site's own video. Never listed.
+const AD_HOST_RE = /(^|\.)(2mdn\.net|doubleclick\.net|googlesyndication\.com|googleadservices\.com|imasdk\.googleapis\.com|adswizz\.com|amazon-adsystem\.com|innovid\.com|springserve\.com|serving-sys\.com|adnxs\.com|tremorhub\.com|spotxchange\.com|spotx\.tv|teads\.tv|moatads\.com|flashtalking\.com|jivox\.com|vidible\.tv|adsrvr\.org)$/i;
+
+function isAdUrl(url) {
+  try {
+    return AD_HOST_RE.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** On the big video sites (sites.js) the page link is listed instead of the files caught there. */
+function hiddenOnSite(tabUrl, mediaUrl) {
+  return !STORE_BUILD && Boolean(self.spoolVideoSites) && self.spoolVideoSites.hidesCaught(tabUrl, mediaUrl);
+}
 
 // ---------- small helpers ----------
 
@@ -29,6 +44,15 @@ function getHeader(headers, name) {
 function inferFormat(url, contentType) {
   const lowUrl = (url || '').toLowerCase();
   const lowType = (contentType || '').toLowerCase();
+  // An .mp4 that names a playlist only in its query (Reddit's "…/480p.mp4?m=DASHPlaylist.mpd")
+  // is a whole file, picture and sound together.
+  let path = lowUrl;
+  try {
+    path = new URL(url).pathname.toLowerCase();
+  } catch {
+    // keep the raw address
+  }
+  if (/\.(mp4|m4v)$/.test(path) && !lowType.includes('mpegurl') && !lowType.includes('dash+xml')) return 'MP4';
   if (lowUrl.includes('.m3u8') || lowType.includes('mpegurl')) return 'HLS';
   if (lowUrl.includes('.mpd') || lowType.includes('dash+xml')) return 'DASH';
   if (lowUrl.includes('.webm') || lowType.includes('webm')) return 'WEBM';
@@ -239,7 +263,7 @@ chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     if (details.tabId < 0) return;
     if (details.statusCode >= 400) return;
-    if (isYouTubeMediaUrl(details.url)) return;
+    if (isYouTubeMediaUrl(details.url) || isAdUrl(details.url)) return;
     const ct = getHeader(details.responseHeaders, 'content-type').toLowerCase();
     const isMedia =
       ct.startsWith('video/') ||
@@ -265,6 +289,7 @@ chrome.webRequest.onHeadersReceived.addListener(
     chrome.tabs.get(details.tabId, (tab) => {
       if (chrome.runtime.lastError) return;
       if (/^https?:\/\/([^/]+\.)?youtube\.com\//i.test(tab?.url || '')) return;
+      if (hiddenOnSite(tab?.url, details.url)) return;
       void upsertStream(details.tabId, {
         url: details.url,
         title: tab?.title || '',
@@ -1276,8 +1301,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'REPORT_PAGE_VIDEO') {
-    // A YouTube video page (or an embedded YouTube player), or an Instagram post, reel or story,
-    // told us which video it shows. Spool downloads it from that page link with yt-dlp.
+    // A YouTube video page (or an embedded YouTube player), an Instagram post, reel or story, or
+    // a video on one of the sites in sites.js told us which video it shows. Spool downloads it
+    // from that page link with yt-dlp.
     const tabId = sender.tab?.id;
     if (tabId == null || STORE_BUILD) return;
     // PAGE: a page link for yt-dlp. MP4: a whole file the page itself found (Instagram stories).
@@ -1326,7 +1352,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'REPORT_DOM_MEDIA') {
     const tabId = msg.tabId ?? sender.tab?.id;
     if (tabId == null) return;
-    if (isYouTubeMediaUrl(msg.url)) return;
+    if (isYouTubeMediaUrl(msg.url) || isAdUrl(msg.url)) return;
+    if (hiddenOnSite(sender.tab?.url, msg.url)) return;
     const format = inferFormat(msg.url, msg.contentType || '');
     if (isSegmentUrl(msg.url, msg.contentType || '')) {
       sendResponse({ ok: false });
