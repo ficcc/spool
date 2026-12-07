@@ -2,7 +2,7 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
-## Unreleased
+## 1.0.5
 
 Spool now updates itself, and videos from the big sites download whole. Install this version by hand, once: from now on, Spool offers each new version itself.
 
