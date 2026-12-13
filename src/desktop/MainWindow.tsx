@@ -234,9 +234,9 @@ export function MainWindow() {
           {nav('failed', 'failed', 'Failed', counts.failed, true)}
           {nav('saved', 'saved', 'Saved')}
           <div className="navgroup">Kind</div>
-          {nav('video', 'video', 'Videos')}
-          {nav('audio', 'music', 'Music')}
           {nav('file', 'files', 'Files')}
+          {nav('audio', 'music', 'Music')}
+          {nav('video', 'video', 'Videos')}
           <div className="navgroup">Browser</div>
           {nav('tabs', 'tabs', 'Videos in my tabs')}
           {nav('grab', 'grab', 'Grab links')}
@@ -249,7 +249,7 @@ export function MainWindow() {
           <div className="paste">
             <form onSubmit={(e) => void submitPaste(e)}>
               <Icon name="link" />
-              <input aria-label="Paste a link to download" placeholder="Paste a link to download (a video page, a stream or any file)" value={paste} onChange={(e) => setPaste(e.target.value)} />
+              <input aria-label="Paste a link to download" placeholder="Paste any link to download" value={paste} onChange={(e) => setPaste(e.target.value)} />
               {paste && (
                 <>
                   <button type="submit" className="go">Download</button>
@@ -257,9 +257,6 @@ export function MainWindow() {
                 </>
               )}
             </form>
-          </div>
-          <div className="status num">
-            <span>{tools?.ready ? `yt-dlp ${tools.ytdlpVersion}` : tools?.missing.length ? 'Video tools not set up' : ''}</span>
           </div>
         </header>
 
@@ -331,7 +328,7 @@ export function MainWindow() {
                     </div>
                   </div>
                 )}
-                {tools && !tools.ready && tools.missing.length > 0 && (
+                {tools && !tools.ready && tools.missing.length > 0 && (tools.busy || jobs.some((j) => j.engine === 'ytdlp' && j.status !== 'done')) && (
                   <div className="notice warn">
                     <div className="txt">
                       <b>{tools.busy ? tools.message : 'Set up video downloads'}</b>
@@ -386,7 +383,7 @@ export function MainWindow() {
                           <div className="empty">
                             <b>{view === 'all' ? 'No downloads yet' : `Nothing here`}</b>
                             {view === 'all'
-                              ? 'Paste a link above, or click Download on a video in your browser.'
+                              ? 'Paste any link above, or let your browser hand over a download.'
                               : 'Downloads show up here when they reach this state.'}
                           </div>
                         ) : (
