@@ -2,6 +2,14 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## 1.0.6
+
+Spool leads with files. Paste any link to download it, whether it's a file, a podcast or a video.
+
+- **Files first:** the sidebar lists Files, Music and Videos in that order, and the paste box asks for any link to download.
+- **Quieter main window:** the video tools warning shows only while a video download is waiting, and the yt-dlp status in the top bar is gone.
+- **Home page:** the examples start with a file host and a podcast, with YouTube last.
+
 ## 1.0.5
 
 Spool now updates itself, and videos from the big sites download whole. Install this version by hand, once: from now on, Spool offers each new version itself.
