@@ -12,6 +12,7 @@ const ui: Record<string, ReactNode> = {
   scheduled: <path d="M8 2.5a5.5 5.5 0 110 11 5.5 5.5 0 010-11zM8 5v3.2l2.2 1.4" />,
   failed: <path d="M8 2.5a5.5 5.5 0 110 11 5.5 5.5 0 010-11zM8 5.2v3.3M8 10.8v.01" />,
   saved: <path d="M3 8.5l3.2 3.2L13 4.8" />,
+  torrents: <path d="M5 2.5v4.6a3 3 0 006 0V2.5M5 2.5h2.4v3.4M8.6 2.5H11v3.4" />,
   video: <path d="M2.5 4.5h11v7h-11zM7 6.6v2.8l2.4-1.4z" />,
   music: <path d="M6 11.5V3.8l6.5-1.3v7.5M6 11.5a1.75 1.75 0 11-3.5 0 1.75 1.75 0 013.5 0zM12.5 10a1.75 1.75 0 11-3.5 0 1.75 1.75 0 013.5 0z" />,
   files: <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />,

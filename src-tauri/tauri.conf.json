@@ -51,7 +51,8 @@
       }
     },
     "resources": {
-      "../extension/": "extension/"
+      "../extension/": "extension/",
+      "resources/geoip/": "geoip/"
     }
   },
   "plugins": {

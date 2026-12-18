@@ -4,6 +4,7 @@
 //! a Unix domain socket in the app's data folder on macOS and Linux.
 
 use crate::core::{self, StartRequest};
+use crate::jobs::Status;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use tauri::Emitter;
@@ -159,7 +160,7 @@ async fn handle_client<S: AsyncRead + AsyncWrite + Send + 'static>(pipe: S) {
                 let req: StartRequest = serde_json::from_value(msg.get("request").cloned().unwrap_or_default()).unwrap_or_default();
                 let reply = match core::request(req) {
                     Ok(id) => {
-                        let pending = c.jobs.get(&id).map(|j| j.status == "pending").unwrap_or(false);
+                        let pending = c.jobs.get(&id).map(|j| j.status == Status::Pending).unwrap_or(false);
                         json!({ "type": "started", "requestId": request_id, "ok": true, "jobId": id, "pending": pending })
                     }
                     Err(e) => json!({ "type": "started", "requestId": request_id, "ok": false, "error": e }),

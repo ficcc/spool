@@ -123,22 +123,29 @@ pub fn file_name_from_url(url: &str) -> String {
     if decoded.is_empty() { "download".into() } else { decoded }
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'%' && i + 2 < bytes.len() && bytes[i + 1].is_ascii_hexdigit() && bytes[i + 2].is_ascii_hexdigit() {
+            out.push((hex_val(bytes[i + 1]) << 4) | hex_val(bytes[i + 2]));
+            i += 3;
+            continue;
         }
         out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        b'A'..=b'F' => b - b'A' + 10,
+        _ => 0,
+    }
 }
 
 /// Shows the file in the system's file manager, selected where the system allows it (Explorer and
@@ -192,5 +199,41 @@ pub fn format_bytes(b: f64) -> String {
         format!("{:.1} MB", b / 1024.0 / 1024.0)
     } else {
         format!("{:.2} GB", b / 1024.0 / 1024.0 / 1024.0)
+    }
+}
+
+/// A file type worth tagging as "from the internet" so Windows warns and SmartScreen checks it.
+pub fn is_executable(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    matches!(ext.as_str(), "exe" | "msi" | "msix" | "appx" | "appxbundle" | "dll" | "scr" | "bat" | "cmd" | "com" | "ps1" | "jar" | "reg" | "vbs" | "wsf")
+}
+
+/// Windows: writes a Zone.Identifier alternate data stream so the file shows as "from another
+/// computer" and passes through SmartScreen. No-op on other systems.
+pub fn mark_of_the_web(path: &Path, url: &str) {
+    #[cfg(windows)]
+    {
+        let mut ads = std::ffi::OsString::from(path.as_os_str());
+        ads.push(":Zone.Identifier");
+        let body = format!("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl={url}\r\n");
+        let _ = std::fs::write(ads, body);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, url);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent_decode;
+
+    #[test]
+    fn percent_decoding_survives_bad_input() {
+        assert_eq!(percent_decode("%aé"), "%aé");
+        assert_eq!(percent_decode("Ubuntu%2026.04%20ISO"), "Ubuntu 26.04 ISO");
+        assert_eq!(percent_decode("a+b"), "a b");
+        assert_eq!(percent_decode("%"), "%");
+        assert_eq!(percent_decode("%2"), "%2");
     }
 }

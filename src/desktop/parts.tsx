@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { extOf, type Job } from './api';
 import { FileTile } from './icons';
 
@@ -18,7 +18,7 @@ export function Lanes({ job }: { job: Job }) {
   return (
     <>
       <div className="lanes-h num">
-        <span>{parts.length} connections</span>
+        <span>{parts.length} segments</span>
         <span>
           {job.status === 'paused'
             ? 'each picks up where it stopped'
@@ -51,6 +51,25 @@ export function Check() {
   return (
     <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
       <path d="M1.5 5.2l2.2 2.2L8.5 2.6" fill="none" stroke="#000" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+/** A tiny throughput sparkline: the last ~30 s of speed, sampled as updates arrive. */
+export function Sparkline({ speed, width = 96, height = 24 }: { speed: number; width?: number; height?: number }) {
+  const history = useRef<number[]>([]);
+  useEffect(() => {
+    const h = history.current;
+    h.push(speed);
+    if (h.length > 60) h.shift();
+  }, [speed]);
+  const h = history.current;
+  if (h.length < 2) return null;
+  const max = Math.max(1, ...h);
+  const pts = h.map((v, i) => `${(i / (h.length - 1)) * width},${height - 1 - (v / max) * (height - 2)}`).join(' ');
+  return (
+    <svg width={width} height={height} className="spark" aria-hidden="true">
+      <polyline points={pts} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }

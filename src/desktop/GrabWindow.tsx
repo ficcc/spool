@@ -9,26 +9,20 @@ import { isMac } from './platform';
 
 type Filter = 'all' | GrabKind;
 
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'document', label: 'Documents' },
-  { id: 'archive', label: 'Archives' },
-  { id: 'image', label: 'Images' },
-  { id: 'video', label: 'Videos' },
-  { id: 'audio', label: 'Audio' },
-  { id: 'program', label: 'Programs' },
-  { id: 'other', label: 'Other' },
-];
-
 const KIND_NAME: Record<GrabKind, string> = {
-  document: 'Documents',
-  archive: 'Archives',
-  image: 'Pictures',
+  image: 'Images',
   video: 'Videos',
   audio: 'Audio',
+  document: 'Documents',
+  archive: 'Archives',
   program: 'Programs',
   other: 'Other',
 };
+const KIND_ORDER: GrabKind[] = ['image', 'video', 'audio', 'document', 'archive', 'program', 'other'];
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  ...KIND_ORDER.map((kind) => ({ id: kind as Filter, label: KIND_NAME[kind] })),
+];
 
 // the file tile to draw when a file's own type says nothing
 const KIND_EXT: Record<GrabKind, string> = { document: 'pdf', archive: 'zip', image: 'jpg', video: 'mp4', audio: 'mp3', program: 'exe', other: '' };
@@ -53,10 +47,13 @@ function dims(i: GrabItem) {
   return i.width > 0 && i.height > 0 ? `${i.width} × ${i.height}` : '';
 }
 
+function formatOf(i: GrabItem) {
+  return i.format || i.ext.toUpperCase() || 'Unknown';
+}
+
 function typeLabel(i: GrabItem) {
-  if (i.ext) return i.ext.toUpperCase();
-  if (i.state === 'checking') return 'type not known yet';
-  return 'File';
+  if (i.state === 'checking' && !i.ext) return 'type not known yet';
+  return formatOf(i);
 }
 
 /** A picked file's picture (or its file tile), the size of a list row's slot. */
@@ -71,6 +68,7 @@ export function GrabWindow({ id }: { id: string }) {
   const [sess, setSess] = useState<GrabSession | null>(null);
   const [gone, setGone] = useState(false);
   const [filter, setFilter] = useState<Filter>('all');
+  const [fmt, setFmt] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [grid, setGrid] = useState(() => localStorage.getItem(VIEW_KEY) !== 'list');
@@ -148,14 +146,46 @@ export function GrabWindow({ id }: { id: string }) {
     for (const i of items) c[i.kind] = (c[i.kind] || 0) + 1;
     return c;
   }, [items]);
+  const formats = useMemo(() => {
+    if (filter === 'all') return [] as [string, number][];
+    const m = new Map<string, number>();
+    for (const i of items) {
+      if (i.kind !== filter) continue;
+      const f = formatOf(i);
+      m.set(f, (m.get(f) || 0) + 1);
+    }
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [items, filter]);
+  const activeFmt = fmt && formats.length > 1 && formats.some(([l]) => l === fmt) ? fmt : null;
+  useEffect(() => {
+    if (fmt && !formats.some(([l]) => l === fmt)) setFmt(null);
+  }, [fmt, formats]);
   const q = query.trim().toLowerCase();
-  const shown = items.filter((i) => (filter === 'all' || i.kind === filter) && (!q || i.name.toLowerCase().includes(q) || i.text.toLowerCase().includes(q)));
+  const shown = items.filter(
+    (i) =>
+      (filter === 'all' || (i.kind === filter && (!activeFmt || formatOf(i) === activeFmt))) &&
+      (!q || i.name.toLowerCase().includes(q) || i.text.toLowerCase().includes(q)),
+  );
+  const groups = KIND_ORDER.filter((k) => filter === 'all' || k === filter)
+    .map((kind) => {
+      const list = shown.filter((i) => i.kind === kind);
+      return {
+        kind,
+        list,
+        size: list.reduce((n, i) => n + (i.size > 0 ? i.size : 0), 0),
+        allPicked: list.length > 0 && list.every((i) => picked.has(i.id)),
+      };
+    })
+    .filter((g) => g.list.length > 0);
   const pickable = filter === 'image' || filter === 'video';
   const asGrid = pickable && grid;
+  const fmtCount = filter === 'all' ? 0 : counts[filter] || 0;
+  const heading = filter === 'all' ? 'All files' : activeFmt ? `${KIND_NAME[filter]} · ${activeFmt}` : KIND_NAME[filter];
 
   const chosen = items.filter((i) => picked.has(i.id));
   const total = chosen.reduce((n, i) => n + (i.size || 0), 0);
   const unknown = chosen.filter((i) => !(i.size > 0)).length;
+  const chosenChecking = chosen.filter((i) => i.state === 'checking').length;
   const checking = items.filter((i) => i.state === 'checking').length;
   const byKind = useMemo(() => {
     const m = new Map<GrabKind, { n: number; size: number }>();
@@ -165,7 +195,7 @@ export function GrabWindow({ id }: { id: string }) {
       e.size += i.size || 0;
       m.set(i.kind, e);
     }
-    return [...m.entries()].sort((a, b) => b[1].size - a[1].size || b[1].n - a[1].n);
+    return KIND_ORDER.filter((k) => m.has(k)).map((k) => [k, m.get(k)!] as const);
   }, [chosen]);
 
   const toggle = (itemId: string) => {
@@ -181,6 +211,17 @@ export function GrabWindow({ id }: { id: string }) {
     setPicked((prev) => {
       const next = new Set(prev);
       for (const i of shown) {
+        touched.current.add(i.id);
+        if (on) next.add(i.id);
+        else next.delete(i.id);
+      }
+      return next;
+    });
+  };
+  const setGroup = (list: GrabItem[], on: boolean) => {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      for (const i of list) {
         touched.current.add(i.id);
         if (on) next.add(i.id);
         else next.delete(i.id);
@@ -250,218 +291,273 @@ export function GrabWindow({ id }: { id: string }) {
     <div className="shell" onMouseLeave={() => setPeek(null)}>
       {titleBar}
       <div className="grab">
-        <div className="grab-left">
-          <h1>
-            {items.length} {items.length === 1 ? 'file' : 'files'} on this page
-          </h1>
-          <p className="finding">
-            {sess.pageTitle ? `${sess.pageTitle} · ` : ''}
-            <b>{sess.site || host(sess.pageUrl)}</b>
-            {checking > 0 && <span> · checking {checking}…</span>}
-          </p>
-
-          <div className="grab-tools">
-            <div className="chips grab-chips" role="tablist" aria-label="Show">
-              {FILTERS.filter((f) => f.id === 'all' || counts[f.id]).map((f) => (
-                <button key={f.id} role="tab" aria-selected={filter === f.id} className={`chip ${filter === f.id ? 'solid' : ''}`} onClick={() => setFilter(f.id)}>
-                  {f.label} <i className="num">{counts[f.id] || 0}</i>
-                </button>
-              ))}
-            </div>
-            <label className="grab-search">
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-                <path d="M7 2.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM10.5 10.5l3 3" />
-              </svg>
-              <input placeholder="Filter by name" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Filter by name" />
-            </label>
+        <div className="titlerow">
+          <div>
+            <h1>
+              {items.length} {items.length === 1 ? 'file' : 'files'} on this page
+            </h1>
+            <p className="finding">
+              {sess.pageTitle ? `${sess.pageTitle} · ` : ''}
+              <b>{sess.site || host(sess.pageUrl)}</b>
+              {checking > 0 && <span> · checking {checking}…</span>}
+            </p>
           </div>
-
-          <div className="listhead">
-            <h2>{FILTERS.find((f) => f.id === filter)?.label === 'All' ? 'All files' : FILTERS.find((f) => f.id === filter)?.label}</h2>
-            <div className="listtools">
-              <button className="btn text sm" onClick={() => setAll(true)} disabled={!shown.length}>
-                Select all
-              </button>
-              <button className="btn text sm" onClick={() => setAll(false)} disabled={!shownPicked}>
-                Select none
-              </button>
-              <span className="meta num">
-                {shownPicked} of {shown.length} picked
-              </span>
-              {pickable && (
-                <div className="seg" role="group" aria-label="Show as">
-                  <button aria-pressed={grid} onClick={() => setGrid(true)}>
-                    Grid
-                  </button>
-                  <button aria-pressed={!grid} onClick={() => setGrid(false)}>
-                    List
-                  </button>
+        </div>
+        <div className="grab-cols">
+          <div className="grab-left">
+            <div className="grab-tools">
+              <div className="grab-filters">
+                <div className="chips grab-chips" role="tablist" aria-label="Show">
+                  {FILTERS.filter((f) => f.id === 'all' || counts[f.id] || f.id === filter).map((f) => (
+                    <button
+                      key={f.id}
+                      role="tab"
+                      aria-selected={filter === f.id}
+                      className={`chip ${filter === f.id ? 'solid' : ''}`}
+                      onClick={() => {
+                        setFilter(f.id);
+                        setFmt(null);
+                      }}
+                    >
+                      {f.label} <i className="num">{counts[f.id] || 0}</i>
+                    </button>
+                  ))}
                 </div>
+                {filter !== 'all' && formats.length > 1 && (
+                  <div className="chips grab-formats" role="group" aria-label="Show format">
+                    <button className={`chip ${!activeFmt ? 'solid' : ''}`} aria-pressed={!activeFmt} onClick={() => setFmt(null)}>
+                      All formats <i className="num">{fmtCount}</i>
+                    </button>
+                    {formats.map(([label, n]) => (
+                      <button key={label} className={`chip ${activeFmt === label ? 'solid' : ''}`} aria-pressed={activeFmt === label} onClick={() => setFmt(label)}>
+                        {label} <i className="num">{n}</i>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <label className="grab-search">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+                  <path d="M7 2.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM10.5 10.5l3 3" />
+                </svg>
+                <input placeholder="Filter by name" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Filter by name" />
+              </label>
+            </div>
+
+            <div className="listhead">
+              <h2>{heading}</h2>
+              <div className="listtools">
+                <button className="btn text sm" onClick={() => setAll(true)} disabled={!shown.length}>
+                  Select all
+                </button>
+                <button className="btn text sm" onClick={() => setAll(false)} disabled={!shownPicked}>
+                  Select none
+                </button>
+                <span className="meta num">
+                  {shownPicked} of {shown.length} picked
+                </span>
+                {pickable && (
+                  <div className="seg" role="group" aria-label="Show as">
+                    <button aria-pressed={grid} onClick={() => setGrid(true)}>
+                      Grid
+                    </button>
+                    <button aria-pressed={!grid} onClick={() => setGrid(false)}>
+                      List
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="grab-list" onScroll={() => setPeek(null)}>
+              {!shown.length ? (
+                <div className="empty">
+                  <b>{q ? 'No file names match' : 'Nothing of this kind'}</b>
+                  {q ? 'Try another word.' : 'Pick another type above.'}
+                </div>
+              ) : (
+                groups.map((g) => (
+                  <section className="grab-group" key={g.kind}>
+                    {!asGrid && (
+                      <div className="grab-group-head">
+                        <div className="gl">
+                          <b>
+                            {KIND_NAME[g.kind]}
+                            {activeFmt ? ` · ${activeFmt}` : ''}
+                          </b>
+                          <span className="num">
+                            {g.list.length} {g.list.length === 1 ? 'file' : 'files'}
+                            {g.size > 0 ? ` · ${bytes(g.size)}` : ''}
+                          </span>
+                        </div>
+                        <button
+                          className="btn text sm"
+                          onClick={() => setGroup(g.list, !g.allPicked)}
+                          aria-label={`${g.allPicked ? 'Select none' : 'Select all'} in ${KIND_NAME[g.kind]}`}
+                        >
+                          {g.allPicked ? 'Select none' : 'Select all'}
+                        </button>
+                      </div>
+                    )}
+                    {asGrid ? (
+                      <div className="ggrid">
+                        {g.list.map((i) => {
+                          const on = picked.has(i.id);
+                          const len = clockLength(i.duration);
+                          return (
+                            <button key={i.id} className={`gcard ${on ? 'on' : ''}`} onClick={() => toggle(i.id)} aria-pressed={on} title={i.url}>
+                              <span className="gpic">
+                                <Pic item={i} big />
+                                <span className={`box ${on ? 'on' : ''}`}>{on && <Check />}</span>
+                                {len && <em className="num">{len}</em>}
+                              </span>
+                              <span className="gname">{i.name}</span>
+                              <span className="gmeta num">
+                                {i.state === 'failed' ? <span className="bad">Can't download</span> : [typeLabel(i), dims(i), sizeText(i)].filter(Boolean).join(' · ')}
+                                {i.partOfPage ? ' · part of the page' : ''}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <table className="list grablist">
+                        <thead>
+                          <tr>
+                            <th className="cb" aria-label="Picked" />
+                            <th>Name</th>
+                            <th className="num c-size">Size</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {g.list.map((i) => {
+                            const on = picked.has(i.id);
+                            const len = clockLength(i.duration);
+                            const extra = i.kind === 'image' ? dims(i) : i.kind === 'video' ? len : '';
+                            return (
+                              <tr key={i.id} className={`row ${on ? 'picked' : 'off'}`} onClick={() => toggle(i.id)} title={i.url}>
+                                <td className="cb">
+                                  <span className={`box ${on ? 'on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Download ${i.name}`}>
+                                    {on && <Check />}
+                                  </span>
+                                </td>
+                                <td>
+                                  <div className="who">
+                                    <span className="gthumb" onMouseEnter={(e) => showPeek(i, e.currentTarget)} onMouseLeave={() => setPeek(null)}>
+                                      <Pic item={i} />
+                                      {i.kind === 'video' && len && <em className="num">{len}</em>}
+                                    </span>
+                                    <div style={{ minWidth: 0 }}>
+                                      <div className="name">{i.name}</div>
+                                      {i.state === 'failed' ? (
+                                        <div className="why">{i.error || "This file can't be downloaded."}</div>
+                                      ) : (
+                                        <div className="sub">
+                                          {host(i.url)} · {typeLabel(i)}
+                                          {i.partOfPage ? ' · part of the page' : ''}
+                                          {i.text && i.text !== i.name ? ` · ${i.text}` : ''}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="num c-size">
+                                  {i.state === 'checking' ? (
+                                    <span className="checking">
+                                      <span className="spin" />
+                                      Checking
+                                    </span>
+                                  ) : (
+                                    <div className="two">
+                                      <div>{sizeText(i) || '—'}</div>
+                                      {extra && <div className="lo">{extra}</div>}
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </section>
+                ))
               )}
             </div>
           </div>
 
-          <div className="grab-list" onScroll={() => setPeek(null)}>
-            {!shown.length ? (
-              <div className="empty">
-                <b>{q ? 'No file names match' : 'Nothing of this kind'}</b>
-                {q ? 'Try another word.' : 'Pick another type above.'}
+          <aside className="panel grab-rail">
+            <div className="big">
+              <span className="pct num">
+                {chosen.length} {chosen.length === 1 ? 'file' : 'files'}
+              </span>
+              <span className="of num">{total > 0 ? bytes(total) : ''}</span>
+            </div>
+            <div className="lanes-h">
+              <span>{chosen.length ? 'Selected' : 'Tick the files you want'}</span>
+              <span className="num">{chosenChecking ? `${chosenChecking} still checking` : unknown ? `${unknown} of unknown size` : chosen.length ? 'Sizes known' : ''}</span>
+            </div>
+            {byKind.length > 0 && (
+              <div className="kindlanes num">
+                {byKind.map(([kind, v]) => (
+                  <div className="kindlane" key={kind}>
+                    <span>{KIND_NAME[kind]}</span>
+                    <i>
+                      <b style={{ width: `${total > 0 ? Math.max(2, (v.size / total) * 100) : 100 / byKind.length}%` }} />
+                    </i>
+                    <span className="lo">
+                      {v.n}
+                      {v.size > 0 ? ` · ${bytes(v.size)}` : ''}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ) : asGrid ? (
-              <div className="ggrid">
-                {shown.map((i) => {
-                  const on = picked.has(i.id);
-                  const len = clockLength(i.duration);
-                  return (
-                    <button key={i.id} className={`gcard ${on ? 'on' : ''}`} onClick={() => toggle(i.id)} aria-pressed={on} title={i.url}>
-                      <span className="gpic">
-                        <Pic item={i} big />
-                        <span className={`box ${on ? 'on' : ''}`}>{on && <Check />}</span>
-                        {len && <em className="num">{len}</em>}
-                      </span>
-                      <span className="gname">{i.name}</span>
-                      <span className="gmeta num">
-                        {i.state === 'failed' ? <span className="bad">Can't download</span> : [dims(i), sizeText(i)].filter(Boolean).join(' · ') || (i.state === 'checking' ? 'Checking…' : typeLabel(i))}
-                        {i.partOfPage ? ' · part of the page' : ''}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <table className="list grablist">
-                <thead>
-                  <tr>
-                    <th className="cb" aria-label="Picked" />
-                    <th>Name</th>
-                    <th className="num c-size">Size</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shown.map((i) => {
-                    const on = picked.has(i.id);
-                    const len = clockLength(i.duration);
-                    const extra = i.kind === 'image' ? dims(i) : i.kind === 'video' ? len : '';
-                    return (
-                      <tr key={i.id} className={`row ${on ? 'picked' : 'off'}`} onClick={() => toggle(i.id)} title={i.url}>
-                        <td className="cb">
-                          <span className={`box ${on ? 'on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Download ${i.name}`}>
-                            {on && <Check />}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="who">
-                            <span className="gthumb" onMouseEnter={(e) => showPeek(i, e.currentTarget)} onMouseLeave={() => setPeek(null)}>
-                              <Pic item={i} />
-                              {i.kind === 'video' && len && <em className="num">{len}</em>}
-                            </span>
-                            <div style={{ minWidth: 0 }}>
-                              <div className="name">{i.name}</div>
-                              {i.state === 'failed' ? (
-                                <div className="why">{i.error || "This file can't be downloaded."}</div>
-                              ) : (
-                                <div className="sub">
-                                  {host(i.url)} · {typeLabel(i)}
-                                  {i.partOfPage ? ' · part of the page' : ''}
-                                  {i.text && i.text !== i.name ? ` · ${i.text}` : ''}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                        <td className="num c-size">
-                          {i.state === 'checking' ? (
-                            <span className="checking">
-                              <span className="spin" />
-                              Checking
-                            </span>
-                          ) : (
-                            <div className="two">
-                              <div>{sizeText(i) || '—'}</div>
-                              {extra && <div className="lo">{extra}</div>}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
             )}
-          </div>
-        </div>
 
-        <aside className="panel grab-rail">
-          <div className="big">
-            <span className="pct num">
-              {chosen.length} {chosen.length === 1 ? 'file' : 'files'}
-            </span>
-            <span className="of num">{total > 0 ? bytes(total) : ''}</span>
-          </div>
-          <div className="lanes-h">
-            <span>{chosen.length ? 'What you picked' : 'Tick the files you want'}</span>
-            <span className="num">{checking ? `${checking} still checking` : unknown ? `${unknown} of unknown size` : chosen.length ? 'all checked' : ''}</span>
-          </div>
-          {byKind.length > 0 && (
-            <div className="kindlanes num">
-              {byKind.map(([kind, v]) => (
-                <div className="kindlane" key={kind}>
-                  <span>{KIND_NAME[kind]}</span>
-                  <i>
-                    <b style={{ width: `${total > 0 ? Math.max(2, (v.size / total) * 100) : 100 / byKind.length}%` }} />
-                  </i>
-                  <span className="lo">
-                    {v.n}
-                    {v.size > 0 ? ` · ${bytes(v.size)}` : ''}
-                  </span>
+            <div className="field">
+              <span className="label">Save to</span>
+              <div className="joined">
+                <div className="input" title={dir}>
+                  <input value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Save to" spellCheck={false} />
                 </div>
-              ))}
-            </div>
-          )}
-
-          <div className="field">
-            <span className="label">Save to</span>
-            <div className="joined">
-              <div className="input" title={dir}>
-                <input value={dir} onChange={(e) => setDir(e.target.value)} aria-label="Save to" spellCheck={false} />
+                <button
+                  onClick={() =>
+                    void api.pickFolder(dir).then((p) => {
+                      if (p) setDir(p);
+                    })
+                  }
+                >
+                  Browse
+                </button>
               </div>
-              <button
-                onClick={() =>
-                  void api.pickFolder(dir).then((p) => {
-                    if (p) setDir(p);
-                  })
-                }
-              >
-                Browse
+            </div>
+            <div className="field">
+              <span className="label">Download at the same time</span>
+              <div className="stepper" style={{ width: 140 }}>
+                <button aria-label="Fewer at once" onClick={() => setAtOnce((n) => Math.max(1, n - 1))}>
+                  −
+                </button>
+                <span className="num">{atOnce}</span>
+                <button aria-label="More at once" onClick={() => setAtOnce((n) => Math.min(16, n + 1))}>
+                  +
+                </button>
+              </div>
+              <div className="hint">The rest wait their turn in Downloads.</div>
+            </div>
+
+            {error && <div className="errbox">{error}</div>}
+
+            <div className="grab-go">
+              <button className="btn primary" disabled={!chosen.length || busy || !dir.trim()} onClick={() => void download()}>
+                <Icon name="downloads" />
+                {busy ? 'Adding…' : chosen.length ? `Download ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'}` : 'Download'}
+              </button>
+              <button className="btn text" onClick={() => void win.close()}>
+                Cancel
               </button>
             </div>
-          </div>
-          <div className="field">
-            <span className="label">Download at the same time</span>
-            <div className="stepper" style={{ width: 140 }}>
-              <button aria-label="Fewer at once" onClick={() => setAtOnce((n) => Math.max(1, n - 1))}>
-                −
-              </button>
-              <span className="num">{atOnce}</span>
-              <button aria-label="More at once" onClick={() => setAtOnce((n) => Math.min(16, n + 1))}>
-                +
-              </button>
-            </div>
-            <div className="hint">The rest wait their turn in Downloads.</div>
-          </div>
-
-          {error && <div className="errbox">{error}</div>}
-
-          <div className="grab-go">
-            <button className="btn primary" disabled={!chosen.length || busy || !dir.trim()} onClick={() => void download()}>
-              <Icon name="downloads" />
-              {busy ? 'Adding…' : chosen.length ? `Download ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'}` : 'Download'}
-            </button>
-            <button className="btn text" onClick={() => void win.close()}>
-              Cancel
-            </button>
-          </div>
-        </aside>
+          </aside>
+        </div>
       </div>
 
       {peek && (

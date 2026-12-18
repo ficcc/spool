@@ -49,6 +49,17 @@ pub fn register() -> anyhow::Result<()> {
         let (key, _) = hkcu.create_subkey(format!(r"{base}\{HOST_NAME}"))?;
         key.set_value("", &manifest_path.display().to_string())?;
     }
+    // A .torrent opened from Explorer: Spool starts the torrent's download.
+    let exe = self_exe()?;
+    let prog = r"Software\Classes\Spool.torrent";
+    let (pid, _) = hkcu.create_subkey(prog)?;
+    pid.set_value("", &"Spool torrent")?;
+    let (cmd, _) = hkcu.create_subkey(format!(r"{prog}\shell\open\command"))?;
+    cmd.set_value("", &format!("\"{}\" \"%1\"", exe.display()))?;
+    let (icon, _) = hkcu.create_subkey(format!(r"{prog}\DefaultIcon"))?;
+    icon.set_value("", &format!("\"{}\",0", exe.display()))?;
+    let (ext, _) = hkcu.create_subkey(r"Software\Classes\.torrent")?;
+    ext.set_value("", &"Spool.torrent")?;
     Ok(())
 }
 
@@ -60,6 +71,19 @@ pub fn unregister() {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     for base in BROWSER_KEYS {
         let _ = hkcu.delete_subkey_all(format!(r"{base}\{HOST_NAME}"));
+    }
+    let _ = hkcu.delete_subkey_all(r"Software\Classes\Spool.torrent");
+    // Only clear the .torrent default if it still points at us.
+    let ours = hkcu
+        .open_subkey(r"Software\Classes\.torrent")
+        .ok()
+        .and_then(|k| k.get_value::<String, _>("").ok())
+        .map(|v| v == "Spool.torrent")
+        .unwrap_or(false);
+    if ours {
+        if let Ok(ext) = hkcu.open_subkey_with_flags(r"Software\Classes\.torrent", winreg::enums::KEY_SET_VALUE) {
+            let _ = ext.delete_value("");
+        }
     }
     if let Ok(run) = hkcu.open_subkey_with_flags(r"Software\Microsoft\Windows\CurrentVersion\Run", winreg::enums::KEY_SET_VALUE) {
         let _ = run.delete_value("Spool");

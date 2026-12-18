@@ -2,7 +2,7 @@
 //! several connections at once, retrying each part where it stopped. Each part's position is
 //! kept in the job, so Pause (or quitting the app) and Resume carry on from there.
 
-use crate::jobs::{JobManager, Part, Stop, CANCEL, PAUSE, RUN};
+use crate::jobs::{Job, JobManager, Part, Status, Stop, CANCEL, PAUSE, RUN};
 use crate::util::{clean_name, file_name_from_url, format_bytes, unique_path};
 use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
@@ -12,19 +12,73 @@ use std::os::unix::fs::FileExt;
 #[cfg(windows)]
 use std::os::windows::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const MIN_PART: u64 = 1024 * 1024;
 
+/// Most attempts a single chunk makes before giving up.
+const MAX_ATTEMPTS: u64 = 8;
+
+/// Jittered exponential backoff: 600 ms, doubling up to ~10 s, plus ±20% jitter from the clock.
+/// The jitter stops many workers (or many retrying downloads) hammering a server in lock-step.
+fn backoff(attempt: u64) -> Duration {
+    let base = 600f64 * 2f64.powi(attempt.saturating_sub(1).min(4) as i32);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0) as f64;
+    let jitter = 0.8 + (nanos % 400.0) / 1000.0; // 0.8 .. 1.2
+    Duration::from_millis((base * jitter) as u64)
+}
+
+/// The `Retry-After` header, in seconds (capped). The HTTP-date form is not parsed and falls
+/// back to `backoff`; nearly every server that rate-limits sends a plain number of seconds.
+fn retry_after(resp: &reqwest::Response) -> Option<Duration> {
+    let v = resp.headers().get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
+    let secs = v.trim().parse::<u64>().ok()?;
+    Some(Duration::from_secs(secs.min(120)))
+}
+
+/// Lays out the byte ranges for a ranged download: `connections * 2` chunks so a fast worker can
+/// steal a slow one's tail, each at least MIN_PART bytes, or one whole range when it can't split.
+fn segment_ranges(total: u64, connections: u32) -> Vec<Part> {
+    if total > MIN_PART * 2 && connections > 1 {
+        let chunks = (connections as u64).saturating_mul(2).clamp(1, (total / MIN_PART).max(1));
+        let size = total / chunks;
+        (0..chunks)
+            .map(|i| Part { start: i * size, end: if i == chunks - 1 { total - 1 } else { (i + 1) * size - 1 }, done: 0 })
+            .collect()
+    } else {
+        vec![Part { start: 0, end: total.saturating_sub(1), done: 0 }]
+    }
+}
+
+/// The process-wide proxy (empty = none). Kept in sync with Settings by settings.rs, so every
+/// engine and the Grab window share it without threading the URL through every call.
+static PROXY: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_proxy(url: String) {
+    *PROXY.lock().unwrap() = url.trim().to_string();
+}
+
+fn proxy_url() -> Option<String> {
+    let p = PROXY.lock().unwrap().clone();
+    if p.is_empty() { None } else { Some(p) }
+}
+
 pub fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    let mut b = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .build()
-        .expect("http client")
+        .redirect(reqwest::redirect::Policy::limited(10));
+    if let Some(p) = proxy_url() {
+        if let Ok(px) = reqwest::Proxy::all(&p) {
+            b = b.proxy(px);
+        }
+    }
+    b.build().expect("http client")
 }
 
 pub struct Probe {
@@ -33,6 +87,9 @@ pub struct Probe {
     pub name: String,
     /// The server's Content-Type, lower-case, without parameters ("" when it sent none).
     pub mime: String,
+    /// The file's validators, for resume (so a changed file starts over instead of corrupting).
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
 }
 
 fn name_from_disposition(headers: &HeaderMap) -> Option<String> {
@@ -61,6 +118,21 @@ fn total_from(resp: &reqwest::Response) -> (bool, u64) {
     (ranged, total)
 }
 
+/// The file's validators, so a resume can detect that the remote file changed.
+fn etag_and_modified(headers: &HeaderMap) -> (Option<String>, Option<String>) {
+    let etag = headers.get(reqwest::header::ETAG).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let last_modified = headers.get(reqwest::header::LAST_MODIFIED).and_then(|v| v.to_str().ok()).map(str::to_string);
+    (etag, last_modified)
+}
+
+/// True when the job has a stored validator that no longer matches the server's: the remote file
+/// changed while the download was paused, so resuming would corrupt it.
+fn validators_changed(job: &Job, p: &Probe) -> bool {
+    let etag_mismatch = !job.etag.is_empty() && p.etag.as_deref().is_some_and(|e| e != job.etag.as_str());
+    let lm_mismatch = !job.last_modified.is_empty() && p.last_modified.as_deref().is_some_and(|m| m != job.last_modified.as_str());
+    etag_mismatch || lm_mismatch
+}
+
 /// Asks the server for the first byte: the answer tells the size, the name and whether the
 /// file can be fetched in parts (and so resumed).
 pub async fn probe(url: &str, headers: &HeaderMap) -> Result<Probe> {
@@ -70,6 +142,7 @@ pub async fn probe(url: &str, headers: &HeaderMap) -> Result<Probe> {
         bail!(friendly_status(status.as_u16()));
     }
     let (ranged, total) = total_from(&resp);
+    let (etag, last_modified) = etag_and_modified(resp.headers());
     let name = name_from_disposition(resp.headers()).unwrap_or_else(|| file_name_from_url(resp.url().as_str()));
     let mime = resp
         .headers()
@@ -77,29 +150,50 @@ pub async fn probe(url: &str, headers: &HeaderMap) -> Result<Probe> {
         .and_then(|v| v.to_str().ok())
         .map(|v| v.split(';').next().unwrap_or("").trim().to_lowercase())
         .unwrap_or_default();
-    Ok(Probe { size: total, ranged, name, mime })
+    Ok(Probe { size: total, ranged, name, mime, etag, last_modified })
 }
 
-/// Shared speed limit for all of a download's connections (bytes per second, 0 = none).
+/// A token bucket shared by all of a download's connections (bytes/second, 0 = off). Tokens
+/// refill continuously at `rate` and the bucket holds up to one second of burst, so a paused
+/// stream can catch up briefly instead of stalling hard.
 struct Limiter {
-    rate: AtomicU32,
-    window: Mutex<(Instant, u64)>,
+    rate: AtomicU64,
+    inner: Mutex<(f64, Instant)>, // (available tokens, last refill)
 }
 
 impl Limiter {
+    fn new(rate_bytes_per_sec: u64) -> Self {
+        Limiter {
+            rate: AtomicU64::new(rate_bytes_per_sec),
+            inner: Mutex::new((rate_bytes_per_sec as f64, Instant::now())),
+        }
+    }
+
+    fn set_rate(&self, kbps: u32) {
+        self.rate.store(kbps as u64 * 1024, Ordering::Relaxed);
+    }
+
     async fn take(&self, n: u64) {
-        let kbps = self.rate.load(Ordering::Relaxed) as u64;
-        if kbps == 0 {
+        let rate = self.rate.load(Ordering::Relaxed);
+        if rate == 0 {
             return;
         }
         let wait = {
-            let mut w = self.window.lock().unwrap();
-            if w.0.elapsed() > Duration::from_secs(2) {
-                *w = (Instant::now(), 0);
+            let mut g = self.inner.lock().unwrap();
+            let now = Instant::now();
+            let elapsed = now.duration_since(g.1).as_secs_f64();
+            g.1 = now;
+            let cap = rate as f64; // one second of burst
+            g.0 = (g.0 + elapsed * rate as f64).min(cap);
+            let need = n as f64;
+            if g.0 >= need {
+                g.0 -= need;
+                Duration::ZERO
+            } else {
+                let deficit = need - g.0;
+                g.0 = 0.0;
+                Duration::from_secs_f64(deficit / rate as f64)
             }
-            w.1 += n;
-            let should_take = Duration::from_secs_f64(w.1 as f64 / (kbps * 1024) as f64);
-            should_take.saturating_sub(w.0.elapsed())
         };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
@@ -131,13 +225,14 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
 
     let (parts, part_path, final_path, total, ranged) = if resume {
         jobs.update(job_id, |j| {
-            j.status = "downloading".into();
+            j.status = Status::Downloading;
             j.phase = "Resuming".into();
         });
-        // The link may have changed or expired: check it still offers the same file in parts.
+        // The link may have changed or expired: check it still offers the same file in parts,
+        // and (when we have a validator) that the remote file itself hasn't changed.
         let check = probe(&run.url, &run.headers).await;
         match check {
-            Ok(p) if p.ranged && p.size == job.size => {}
+            Ok(p) if p.ranged && p.size == job.size && !validators_changed(&job, &p) => {}
             Ok(_) => resume = false,
             Err(e) => return Err(anyhow!("{e:#} The link may have expired: open the page again and download it once more.")),
         }
@@ -157,10 +252,7 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
     }
     let done_total = Arc::new(AtomicU64::new(parts.iter().map(|p| p.done).sum()));
     let part_done: Arc<Vec<AtomicU64>> = Arc::new(parts.iter().map(|p| AtomicU64::new(p.done)).collect());
-    let limiter = Arc::new(Limiter {
-        rate: AtomicU32::new(job.limit_kbps),
-        window: Mutex::new((Instant::now(), 0)),
-    });
+    let limiter = Arc::new(Limiter::new(job.limit_kbps as u64 * 1024));
 
     // Reporter: progress, speed and the part map, twice a second.
     let reporter = {
@@ -187,7 +279,7 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
                     j.speed = speed;
                     j.parts = map;
                     limit = j.limit_kbps;
-                    if j.status == "downloading" {
+                    if j.status == Status::Downloading {
                         j.phase = "Downloading".into();
                         j.detail = if j.size > 0 {
                             format!("{} of {} • {}/s", format_bytes(now as f64), format_bytes(j.size as f64), format_bytes(speed))
@@ -196,7 +288,7 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
                         };
                     }
                 });
-                limiter.rate.store(limit, Ordering::Relaxed);
+                limiter.set_rate(limit);
                 if stop.load(Ordering::Relaxed) != RUN {
                     break;
                 }
@@ -204,30 +296,31 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
         })
     };
     jobs.update(job_id, |j| {
-        j.status = "downloading".into();
+        j.status = Status::Downloading;
         j.phase = "Downloading".into();
     });
 
-    let result: Result<()> = if ranged && parts.len() > 1 || (ranged && resume) {
+    let result: Result<()> = if ranged && (parts.len() > 1 || resume) {
+        // Work-stealing: a fixed number of workers pull the next unfinished chunk from a shared
+        // cursor. A fast worker picks up chunks a slow one is stuck on, so one slow socket never
+        // bottlenecks the last bytes of the file.
+        let shared_parts = Arc::new(parts.clone());
+        let next_part = Arc::new(AtomicUsize::new(0));
         let mut tasks = Vec::new();
-        for (i, p) in parts.iter().enumerate() {
-            if p.start + p.done > p.end {
-                continue; // this part is complete
-            }
-            let ctx = PartCtx {
+        for _ in 0..run.connections.max(1) {
+            let ctx = WorkerCtx {
                 client: client.clone(),
                 url: run.url.clone(),
                 headers: run.headers.clone(),
                 file: file.clone(),
-                start: p.start,
-                end: p.end,
-                index: i,
+                parts: shared_parts.clone(),
                 part_done: part_done.clone(),
                 done_total: done_total.clone(),
                 stop: stop.clone(),
                 limiter: limiter.clone(),
+                next_part: next_part.clone(),
             };
-            tasks.push(tokio::spawn(fetch_part(ctx)));
+            tasks.push(tokio::spawn(run_worker(ctx)));
         }
         let mut first_err = None;
         for t in tasks {
@@ -315,7 +408,7 @@ async fn fresh(
     jobs: &Arc<JobManager>,
 ) -> Result<(Vec<Part>, PathBuf, PathBuf, u64, bool)> {
     jobs.update(job_id, |j| {
-        j.status = "starting".into();
+        j.status = Status::Starting;
         j.phase = "Connecting".into();
     });
     let resp = client.get(&run.url).headers(run.headers.clone()).header(RANGE, "bytes=0-").send().await?;
@@ -323,6 +416,7 @@ async fn fresh(
         bail!(friendly_status(resp.status().as_u16()));
     }
     let (ranged, total) = total_from(&resp);
+    let (etag, last_modified) = etag_and_modified(resp.headers());
     let mut name = if run.file_name.is_empty() {
         name_from_disposition(resp.headers()).unwrap_or_else(|| file_name_from_url(resp.url().as_str()))
     } else {
@@ -336,26 +430,19 @@ async fn fresh(
     let final_path = unique_path(&run.dir, &name);
     let part_path = PathBuf::from(format!("{}.sppart", final_path.display()));
 
-    let parts: Vec<Part> = if ranged && total > MIN_PART * 2 && run.connections > 1 {
-        let n = (run.connections as u64).min(total / MIN_PART).max(1);
-        let size = total / n;
-        (0..n)
-            .map(|i| Part { start: i * size, end: if i == n - 1 { total - 1 } else { (i + 1) * size - 1 }, done: 0 })
-            .collect()
-    } else {
-        vec![Part { start: 0, end: total.saturating_sub(1), done: 0 }]
-    };
+    let parts: Vec<Part> = segment_ranges(total, run.connections);
     let label = final_path.file_name().unwrap().to_string_lossy().to_string();
-    let count = parts.len() as u32;
     let (pp, fp) = (part_path.display().to_string(), final_path.display().to_string());
     jobs.update(job_id, |j| {
         j.size = total;
         j.resumable = ranged;
         j.files = vec![label];
-        j.connections = count;
+        j.connections = run.connections;
         j.parts = parts.clone();
         j.part_path = pp;
         j.final_path = fp;
+        j.etag = etag.unwrap_or_default();
+        j.last_modified = last_modified.unwrap_or_default();
     });
     Ok((parts, part_path, final_path, total, ranged))
 }
@@ -384,33 +471,76 @@ async fn stream_whole(
     Ok(())
 }
 
-struct PartCtx {
+enum AttemptError {
+    /// A status that won't improve with retries (file gone, not allowed, stale range).
+    Fatal(u16),
+    /// A status worth retrying (429/5xx), after this long.
+    Retry { code: u16, wait: Duration },
+    /// The connection dropped or a write failed.
+    Transient(anyhow::Error),
+}
+
+struct WorkerCtx {
     client: reqwest::Client,
     url: String,
     headers: HeaderMap,
     file: Arc<std::fs::File>,
-    start: u64,
-    end: u64,
-    index: usize,
+    parts: Arc<Vec<Part>>,
     part_done: Arc<Vec<AtomicU64>>,
     done_total: Arc<AtomicU64>,
     stop: Stop,
     limiter: Arc<Limiter>,
+    next_part: Arc<AtomicUsize>,
 }
 
-async fn fetch_part(c: PartCtx) -> Result<()> {
+/// One worker: keeps claiming the next unfinished chunk until none are left. Chunks are smaller
+/// than the file and shared through `next_part`, so a fast worker "steals" the chunks a stalled
+/// worker would otherwise still be waiting on.
+async fn run_worker(c: WorkerCtx) -> Result<()> {
+    loop {
+        if c.stop.load(Ordering::Relaxed) != RUN {
+            return Ok(());
+        }
+        let i = c.next_part.fetch_add(1, Ordering::Relaxed);
+        if i >= c.parts.len() {
+            return Ok(());
+        }
+        // A chunk already finished by a previous run (resume) is skipped.
+        if c.parts[i].start + c.part_done[i].load(Ordering::Relaxed) > c.parts[i].end {
+            continue;
+        }
+        fetch_part(&c, i).await?;
+    }
+}
+
+/// Downloads one chunk's remaining byte range, retrying transient failures with jittered
+/// backoff and honouring `Retry-After`. Never retries 404/410/416/401/403.
+async fn fetch_part(c: &WorkerCtx, index: usize) -> Result<()> {
+    let start = c.parts[index].start;
+    let end = c.parts[index].end;
     let mut attempts = 0u64;
     loop {
-        let pos = c.start + c.part_done[c.index].load(Ordering::Relaxed);
-        if pos > c.end || c.stop.load(Ordering::Relaxed) != RUN {
+        if c.stop.load(Ordering::Relaxed) != RUN {
+            return Ok(());
+        }
+        let pos = start + c.part_done[index].load(Ordering::Relaxed);
+        if pos > end {
             return Ok(());
         }
         let mut h = c.headers.clone();
-        h.insert(RANGE, HeaderValue::from_str(&format!("bytes={pos}-{}", c.end))?);
-        let result: Result<()> = async {
-            let resp = c.client.get(&c.url).headers(h).send().await?;
-            if resp.status().as_u16() != 206 {
-                bail!(friendly_status(resp.status().as_u16()));
+        h.insert(RANGE, HeaderValue::from_str(&format!("bytes={pos}-{}", end))?);
+
+        let outcome: Result<(), AttemptError> = async {
+            let resp = match c.client.get(&c.url).headers(h).send().await {
+                Ok(r) => r,
+                Err(e) => return Err(AttemptError::Transient(e.into())),
+            };
+            let code = resp.status().as_u16();
+            if code != 206 {
+                return Err(match code {
+                    404 | 410 | 416 | 401 | 403 => AttemptError::Fatal(code),
+                    _ => AttemptError::Retry { code, wait: retry_after(&resp).unwrap_or_else(|| backoff(attempts)) },
+                });
             }
             let mut stream = resp.bytes_stream();
             let mut at = pos;
@@ -418,38 +548,57 @@ async fn fetch_part(c: PartCtx) -> Result<()> {
                 if c.stop.load(Ordering::Relaxed) != RUN {
                     return Ok(());
                 }
-                let chunk = chunk?;
-                let take = chunk.len().min((c.end + 1 - at) as usize);
-                write_all_at(&c.file, &chunk[..take], at)?;
+                let chunk = match chunk {
+                    Ok(c) => c,
+                    Err(e) => return Err(AttemptError::Transient(e.into())),
+                };
+                let take = chunk.len().min((end + 1 - at) as usize);
+                write_all_at(&c.file, &chunk[..take], at).map_err(|e| AttemptError::Transient(e.into()))?;
                 at += take as u64;
-                c.part_done[c.index].fetch_add(take as u64, Ordering::Relaxed);
+                c.part_done[index].fetch_add(take as u64, Ordering::Relaxed);
                 c.done_total.fetch_add(take as u64, Ordering::Relaxed);
                 c.limiter.take(take as u64).await;
-                if at > c.end {
+                if at > end {
                     break;
                 }
             }
             Ok(())
         }
         .await;
+
         if c.stop.load(Ordering::Relaxed) != RUN {
             return Ok(());
         }
-        let now = c.start + c.part_done[c.index].load(Ordering::Relaxed);
-        if now > c.end {
-            return Ok(());
+        if start + c.part_done[index].load(Ordering::Relaxed) > end {
+            return Ok(()); // this chunk is complete
         }
         attempts += 1;
-        if attempts > 8 {
-            return Err(result.err().unwrap_or_else(|| anyhow!("The server kept closing the connection.")));
-        }
-        if let Err(e) = &result {
-            // a refusal won't get better by retrying fast
-            if format!("{e}").contains("refused") && attempts > 2 {
-                return result;
+        match outcome {
+            Err(AttemptError::Fatal(code)) => bail!(friendly_status(code)),
+            Err(AttemptError::Retry { code, wait }) => {
+                if attempts > MAX_ATTEMPTS {
+                    bail!(friendly_status(code));
+                }
+                tokio::time::sleep(wait).await;
+            }
+            Err(AttemptError::Transient(e)) => {
+                // A refusal won't get better by retrying fast.
+                if format!("{e}").contains("refused") && attempts > 2 {
+                    return Err(e);
+                }
+                if attempts > MAX_ATTEMPTS {
+                    return Err(e);
+                }
+                tokio::time::sleep(backoff(attempts)).await;
+            }
+            Ok(()) => {
+                // The stream ended before the chunk finished: retry the remainder.
+                if attempts > MAX_ATTEMPTS {
+                    bail!("The server kept ending this part early.");
+                }
+                tokio::time::sleep(backoff(attempts)).await;
             }
         }
-        tokio::time::sleep(Duration::from_millis(600 * attempts)).await;
     }
 }
 
@@ -471,5 +620,31 @@ pub fn friendly_status(code: u16) -> String {
         404 | 410 => format!("The file is no longer there (error {code})."),
         416 => "The server couldn't continue where it stopped.".into(),
         _ => format!("The server answered with error {code}."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{segment_ranges, MIN_PART};
+
+    #[test]
+    fn segments_are_contiguous_and_cover_the_file() {
+        let total = 100 * 1024 * 1024u64;
+        let parts = segment_ranges(total, 8);
+        assert!(parts.len() > 8, "more chunks than workers so a worker can steal");
+        assert_eq!(parts[0].start, 0);
+        assert_eq!(parts.last().unwrap().end, total - 1);
+        for w in parts.windows(2) {
+            assert_eq!(w[0].end + 1, w[1].start, "chunks are contiguous");
+        }
+        for p in &parts {
+            assert!(p.end - p.start + 1 >= MIN_PART, "every chunk meets the minimum size");
+        }
+    }
+
+    #[test]
+    fn small_files_get_one_segment() {
+        assert_eq!(segment_ranges(1024, 8).len(), 1);
+        assert_eq!(segment_ranges(2 * MIN_PART - 1, 8).len(), 1);
     }
 }

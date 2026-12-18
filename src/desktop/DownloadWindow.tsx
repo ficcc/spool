@@ -1,10 +1,11 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, bytes, clock, displayName, duration, extOf, host, isRunning, on, speed, timeLeft, type Job, type Settings, type ToolsStatus } from './api';
-import { Check, Lanes } from './parts';
+import { api, bytes, clock, displayName, duration, extOf, host, isRunning, on, speed, timeLeft, type Job, type Settings, type ToolsStatus, type TorrentPreview } from './api';
+import { Check, Lanes, Sparkline } from './parts';
 import { FileTile, Icon } from './icons';
 import { TbButton, TitleBar, usePinned } from './TitleBar';
 import { isMac, startAtLogin } from './platform';
+import { TorrentPanel } from './TorrentsView';
 
 function Picture({ job, className }: { job: Job; className: string }) {
   const [broken, setBroken] = useState(false);
@@ -35,12 +36,21 @@ export function DownloadWindow({ id }: { id: string }) {
   const [name, setName] = useState('');
   const [optionId, setOptionId] = useState('');
   const [dir, setDir] = useState('');
-  const [connections, setConnections] = useState(8);
+  const [connections, setConnections] = useState(16);
   const [limit, setLimit] = useState(false);
+  const [checksum, setChecksum] = useState('');
   const [scheduling, setScheduling] = useState(false);
   const [when, setWhen] = useState(() => toLocalInput(at(1)));
   const [askRetry, setAskRetry] = useState(false);
+  const [changingLink, setChangingLink] = useState(false);
+  const [newUrl, setNewUrl] = useState('');
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<TorrentPreview | null>(null);
+  const [previewError, setPreviewError] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewTry, setPreviewTry] = useState(0);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [confirmError, setConfirmError] = useState('');
   const touched = useRef({ name: false, option: false, dir: false });
   const win = useMemo(() => getCurrentWindow(), []);
   const [pinned, togglePinned] = usePinned();
@@ -67,12 +77,37 @@ export function DownloadWindow({ id }: { id: string }) {
     if (!touched.current.name) setName(job.fileName);
     if (!touched.current.option) setOptionId(job.optionId);
     if (!touched.current.dir) setDir(job.dir);
-    setConnections((c) => (c === 8 ? job.connections || 8 : c));
+    setConnections((c) => (c === 16 ? job.connections || 16 : c));
   }, [job]);
 
   useEffect(() => {
     if (job) setLimit(job.limitKbps > 0);
   }, [job?.limitKbps]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!job || job.engine !== 'torrent' || job.status !== 'pending') return;
+    let dead = false;
+    setPreview(null);
+    setPreviewError('');
+    setConfirmError('');
+    setPreviewLoading(true);
+    void api.torrentPreview(id).then(
+      (p) => {
+        if (dead) return;
+        setPreview(p);
+        setSelected(p.files.map((f) => f.index));
+        setPreviewLoading(false);
+      },
+      (e) => {
+        if (dead) return;
+        setPreviewError(typeof e === 'string' ? e : 'Could not read the torrent.');
+        setPreviewLoading(false);
+      },
+    );
+    return () => {
+      dead = true;
+    };
+  }, [id, job?.engine, job?.status, previewTry]);
 
   // The window title follows the download (it shows in the taskbar).
   useEffect(() => {
@@ -80,7 +115,7 @@ export function DownloadWindow({ id }: { id: string }) {
     const n = displayName(job);
     const title =
       job.status === 'pending'
-        ? `New download · Spool`
+        ? `${job.engine === 'torrent' ? 'Add torrent' : 'New download'} · Spool`
         : isRunning(job)
           ? `${Math.floor(job.fraction * 100)}% · ${n}`
           : job.status === 'done'
@@ -112,7 +147,7 @@ export function DownloadWindow({ id }: { id: string }) {
         lead={
           <>
             {live && <span className={`tb-pct num ${job?.status === 'paused' ? 'paused' : ''}`}>{job?.status === 'paused' ? 'Paused' : `${tbPct}%`}</span>}
-            <span className="tb-title">{!job ? 'Spool' : waiting ? 'New download' : displayName(job)}</span>
+            <span className="tb-title">{!job ? 'Spool' : waiting ? (job?.engine === 'torrent' ? 'Add torrent' : 'New download') : displayName(job)}</span>
           </>
         }
         actions={
@@ -174,6 +209,159 @@ export function DownloadWindow({ id }: { id: string }) {
     </div>
   );
 
+  // ---------- torrents ----------
+  if (job.engine === 'torrent' && job.status !== 'pending') {
+    return frame(
+      <div className="win">
+        <TorrentPanel job={job} settings={settings} onSettings={setSettings} />
+      </div>
+    );
+  }
+
+  // ---------- a torrent before it starts ----------
+  if (job.engine === 'torrent') {
+    const selectedBytes = preview ? preview.files.filter((f) => selected.includes(f.index)).reduce((n, f) => n + f.length, 0) : 0;
+    const toggleFile = (index: number, on: boolean) => setSelected((list) => (on ? [...new Set([...list, index])] : list.filter((i) => i !== index)));
+    const download = async () => {
+      if (!preview || selected.length === 0) return;
+      setBusy(true);
+      setConfirmError('');
+      try {
+        await api.confirm(id, {
+          fileName: '',
+          optionId: '',
+          dir: dir.trim(),
+          connections: 0,
+          startAt: null,
+          limit: false,
+          checksum: '',
+          onlyFiles: selected.length === preview.files.length ? null : [...selected].sort((a, b) => a - b),
+        });
+        if (settings?.hideWindowAfterStart) void win.hide();
+      } catch (e) {
+        setConfirmError(typeof e === 'string' ? e : 'The torrent could not be started.');
+      } finally {
+        setBusy(false);
+      }
+    };
+    return frame(
+      <div className="win">
+        <div className="obj">
+          <Picture job={job} className="pic" />
+          <div style={{ minWidth: 0 }}>
+            <div className="nm">{preview?.name || job.title || 'Torrent'}</div>
+            <div className="sub num">
+              {host(job.url)}
+              {preview ? ` · ${bytes(preview.totalBytes)}` : ''}
+            </div>
+          </div>
+        </div>
+        {previewLoading && (
+          <div className="notebox">
+            <span className="spin" /> <b>Fetching metadata…</b>
+            <div>The files and folder appear here once the torrent's metadata is read.</div>
+          </div>
+        )}
+        {previewError && (
+          <div className="notebox" role="alert">
+            <b>Couldn't read the torrent.</b> {previewError}
+            <div className="buttons">
+              <button className="btn" onClick={() => setPreviewTry((n) => n + 1)}>
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {preview && (
+          <>
+            <div className="field">
+              <label>Files</label>
+              <div className="tscroll" style={{ maxHeight: 240 }}>
+                {preview.files.map((f) => (
+                  <div className="tpeer" key={f.index}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Download ${f.name}`}
+                        checked={selected.includes(f.index)}
+                        disabled={busy}
+                        onChange={(e) => toggleFile(f.index, e.target.checked)}
+                      />
+                      <span title={f.name}>{f.name}</span>
+                    </label>
+                    <span className="num">{bytes(f.length)}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="phase num">
+                {selected.length} of {preview.files.length} files selected · {bytes(selectedBytes)}
+              </div>
+            </div>
+            <div className="field">
+              <label htmlFor="tdir">Save to</label>
+              <div className="joined">
+                <div className="input">
+                  <input
+                    id="tdir"
+                    value={dir}
+                    onChange={(e) => {
+                      touched.current.dir = true;
+                      setDir(e.target.value);
+                    }}
+                  />
+                </div>
+                <button
+                  onClick={() =>
+                    void api.pickFolder(dir).then((p) => {
+                      if (p) {
+                        touched.current.dir = true;
+                        setDir(p);
+                      }
+                    })
+                  }
+                >
+                  Browse
+                </button>
+              </div>
+            </div>
+            {settings && (
+              <button
+                className="checkrow"
+                style={{ marginTop: 10 }}
+                role="checkbox"
+                aria-checked={settings.askBeforeDownload}
+                onClick={() => void api.setSettings({ ...settings, askBeforeDownload: !settings.askBeforeDownload }).then(setSettings)}
+              >
+                <span className={`box ${settings.askBeforeDownload ? 'on' : ''}`}>{settings.askBeforeDownload && <Check />}</span>
+                Ask me before every download
+              </button>
+            )}
+          </>
+        )}
+        {confirmError && (
+          <div className="notebox" role="alert">
+            {confirmError}
+          </div>
+        )}
+        <div className="buttons sticky">
+          <button
+            className="btn text"
+            onClick={() => {
+              void api.remove([id]);
+              void win.close();
+            }}
+          >
+            Cancel
+          </button>
+          <span className="spacer" />
+          <button className="btn primary" disabled={busy || previewLoading || !preview || selected.length === 0} onClick={() => void download()}>
+            Download
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // ---------- before it starts ----------
   if (job.status === 'pending') {
     const probing = job.probe === 'probing';
@@ -181,7 +369,7 @@ export function DownloadWindow({ id }: { id: string }) {
     const start = async (startAt: number | null) => {
       setBusy(true);
       try {
-        await api.confirm(id, { fileName: name.trim(), optionId, dir: dir.trim(), connections, startAt, limit });
+        await api.confirm(id, { fileName: name.trim(), optionId, dir: dir.trim(), connections, startAt, limit, checksum: checksum.trim() });
         if (startAt) void win.close();
         else if (settings?.hideWindowAfterStart) void win.hide();
       } finally {
@@ -195,7 +383,7 @@ export function DownloadWindow({ id }: { id: string }) {
           <div className="errbox" style={{ background: '#1c1410', color: 'var(--muted)' }}>
             <b style={{ color: '#fff' }}>Video downloads need a one-time setup</b>
             <div>Spool needs {tools.missing.join(', ')}.</div>
-            <div className="buttons" style={{ marginTop: 10 }}>
+            <div className="buttons">
               <button className="btn primary" disabled={tools.busy} onClick={() => void api.setupTools().then(() => api.reprobe(id))}>
                 {tools.busy ? tools.message : 'Set up now'}
               </button>
@@ -207,7 +395,7 @@ export function DownloadWindow({ id }: { id: string }) {
           <div className="notebox">
             <b>Couldn't list the qualities for this page.</b> {job.probeError} Start download still tries, at the best quality.
             {job.needsUpdate && tools?.updateAvailable && (
-              <div className="buttons" style={{ marginTop: 10 }}>
+              <div className="buttons">
                 <span style={{ color: 'var(--muted)', fontSize: 13 }} className="num">
                   yt-dlp {tools.latestYtdlp} is out, and a newer version often fixes this.
                 </span>
@@ -233,6 +421,19 @@ export function DownloadWindow({ id }: { id: string }) {
               }}
             />
             <span className="side-txt">.{ext}</span>
+          </div>
+        </div>
+
+        <div className="field">
+          <label htmlFor="cksum">Checksum (SHA-256, optional)</label>
+          <div className="input">
+            <input
+              id="cksum"
+              value={checksum}
+              placeholder="Verify the file matches this hash after it downloads"
+              spellCheck={false}
+              onChange={(e) => setChecksum(e.target.value)}
+            />
           </div>
         </div>
 
@@ -315,7 +516,7 @@ export function DownloadWindow({ id }: { id: string }) {
                 −
               </button>
               <span>{connections}</span>
-              <button aria-label="More connections" onClick={() => setConnections((c) => Math.min(16, c + 1))}>
+              <button aria-label="More connections" onClick={() => setConnections((c) => Math.min(32, c + 1))}>
                 +
               </button>
             </div>
@@ -355,7 +556,7 @@ export function DownloadWindow({ id }: { id: string }) {
           </div>
         )}
 
-        <div className="buttons">
+        <div className="buttons sticky">
           <button
             className="btn text"
             onClick={() => {
@@ -421,6 +622,12 @@ export function DownloadWindow({ id }: { id: string }) {
               <dd>{opt.label}</dd>
             </div>
           )}
+          {job.checksumResult === 'ok' && (
+            <div>
+              <dt>Checksum</dt>
+              <dd>verified ✓</dd>
+            </div>
+          )}
         </dl>
         {settings && (
           <button className="checkrow" role="checkbox" aria-checked={settings.closeWindowWhenDone} onClick={() => void api.setSettings({ ...settings, closeWindowWhenDone: !settings.closeWindowWhenDone }).then(setSettings)}>
@@ -475,6 +682,7 @@ export function DownloadWindow({ id }: { id: string }) {
           <div className={`track ${job.status === 'paused' || job.status === 'error' ? 'paused' : ''} ${busyBar ? 'busy' : ''}`}>
             <i style={{ width: `${(pct * 100).toFixed(1)}%` }} />
           </div>
+          {running && <Sparkline speed={job.speed} />}
           <div className="phase">
             {job.status === 'paused'
               ? job.engine === 'http'
@@ -514,7 +722,7 @@ export function DownloadWindow({ id }: { id: string }) {
         <div className="errbox">
           {job.error}
           {job.needsUpdate && tools?.updateAvailable && !askRetry && (
-            <div className="buttons" style={{ marginTop: 10 }}>
+            <div className="buttons">
               <button className="btn primary" onClick={() => setAskRetry(true)}>
                 Update yt-dlp and retry…
               </button>
@@ -523,7 +731,7 @@ export function DownloadWindow({ id }: { id: string }) {
           {askRetry && (
             <div style={{ marginTop: 10, color: 'var(--muted)' }}>
               <div className="num">Update yt-dlp{tools?.latestYtdlp ? ` to ${tools.latestYtdlp}` : ''} now and start this download again?</div>
-              <div className="buttons" style={{ marginTop: 8 }}>
+              <div className="buttons">
                 <button className="btn text" onClick={() => setAskRetry(false)}>
                   Not now
                 </button>
@@ -558,6 +766,37 @@ export function DownloadWindow({ id }: { id: string }) {
           <dd title={job.url}>{job.url.replace(/^https?:\/\//, '')}</dd>
         </div>
       </dl>
+      {(job.status === 'error' || job.status === 'paused' || job.status === 'cancelled') && (
+        <div className="field">
+          <span className="label">Change link</span>
+          {changingLink ? (
+            <div className="joined">
+              <div className="input">
+                <input value={newUrl} placeholder="Paste a fresh link for this file" spellCheck={false} onChange={(e) => setNewUrl(e.target.value)} />
+              </div>
+              <button
+                onClick={() =>
+                  void api
+                    .updateJobUrl(id, newUrl.trim())
+                    .then(() => {
+                      setChangingLink(false);
+                      setNewUrl('');
+                    })
+                    .catch(() => {
+                      /* keep the editor open on a bad link */
+                    })
+                }
+              >
+                Save
+              </button>
+            </div>
+          ) : (
+            <button className="btn text sm" onClick={() => { setNewUrl(job.url); setChangingLink(true); }}>
+              Change link
+            </button>
+          )}
+        </div>
+      )}
       {running && (
         <div className="toggle">
           <span>

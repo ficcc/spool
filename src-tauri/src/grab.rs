@@ -32,6 +32,8 @@ pub struct GrabItem {
     pub url: String,
     pub name: String,
     pub ext: String,
+    /// Display label for this file's format (JPG, MP4, Unknown…).
+    pub format: String,
     /// document | archive | image | video | audio | program | other
     pub kind: String,
     /// link | image | video | audio: where on the page it was found
@@ -182,6 +184,21 @@ pub fn kind_of_ext(ext: &str) -> &'static str {
     }
 }
 
+pub(crate) fn format_of(ext: &str) -> String {
+    let e = ext.trim().to_ascii_lowercase();
+    if e.is_empty() {
+        return "Unknown".into();
+    }
+    match e.as_str() {
+        "jpeg" => "JPG",
+        "tif" => "TIFF",
+        "htm" | "html" => "HTML",
+        "mpg" | "mpeg" => "MPEG",
+        _ => return e.to_ascii_uppercase(),
+    }
+    .into()
+}
+
 fn kind_of_mime(mime: &str) -> Option<&'static str> {
     if mime.starts_with("image/") {
         Some("image")
@@ -278,6 +295,7 @@ pub fn open(req: GrabRequest) -> Result<String, String> {
         .map(|(n, mut i)| {
             i.id = format!("i{n}");
             i.ext = i.ext.to_lowercase();
+            i.format = format_of(&i.ext);
             if i.kind.is_empty() {
                 i.kind = kind_of_ext(&i.ext).into();
             }
@@ -385,6 +403,7 @@ async fn check(id: &str, item: GrabItem, ua: &str, cookies: &[Cookie], page: &st
                     }
                 }
             }
+            out.format = format_of(&out.ext);
             let by_ext = kind_of_ext(&out.ext);
             out.kind = if by_ext != "other" { by_ext.into() } else { kind_of_mime(&p.mime).unwrap_or(&item.kind).into() };
             if out.kind == "other" && item.kind != "other" {
@@ -412,6 +431,7 @@ async fn check(id: &str, item: GrabItem, ua: &str, cookies: &[Cookie], page: &st
         i.mime = saved.mime;
         i.name = saved.name;
         i.ext = saved.ext;
+        i.format = saved.format;
         i.kind = saved.kind;
         i.picture_state = saved.picture_state;
     });
@@ -851,5 +871,44 @@ mod tests {
         assert_eq!(kind_of_mime("text/html"), None);
         assert_eq!(format_for("m3u8"), "HLS");
         assert_eq!(format_for("pdf"), "OTHER");
+    }
+
+    #[test]
+    fn display_formats_fold_aliases_and_keep_unknown_extensions() {
+        assert_eq!(format_of("jpeg"), "JPG");
+        assert_eq!(format_of("JPG"), "JPG");
+        assert_eq!(format_of("jpg"), "JPG");
+        assert_eq!(format_of("tif"), "TIFF");
+        assert_eq!(format_of("tiff"), "TIFF");
+        assert_eq!(format_of("htm"), "HTML");
+        assert_eq!(format_of("html"), "HTML");
+        assert_eq!(format_of("mpg"), "MPEG");
+        assert_eq!(format_of("mpeg"), "MPEG");
+        assert_eq!(format_of("xyz"), "XYZ");
+        assert_eq!(format_of("sh"), "SH");
+        assert_eq!(format_of(""), "Unknown");
+        assert_eq!(format_of("  "), "Unknown");
+        assert_eq!(kind_of_ext("html"), "other");
+    }
+
+    #[test]
+    fn old_payloads_without_format_deserialize_with_an_empty_format() {
+        // What the extension sends: no `format` and no `id`; serde defaults fill both in.
+        let parse = |url: &str, name: &str, ext: &str, kind: &str| {
+            let json = format!(
+                r#"{{"url":"{url}","name":"{name}","ext":"{ext}","kind":"{kind}","source":"link","text":"","thumb":"","width":0,"height":0,"duration":0,"partOfPage":false,"checkType":false}}"#
+            );
+            serde_json::from_str::<GrabItem>(&json).expect("an old payload should deserialize")
+        };
+        let sh = parse("https://example.com/run.sh", "run.sh", "sh", "program");
+        assert_eq!(sh.format, "");
+        assert_eq!(sh.ext, "sh");
+        assert_eq!(sh.kind, "program");
+        assert_eq!(sh.id, "");
+        assert!(!sh.part_of_page);
+        let html = parse("https://example.com/page.html", "page.html", "html", "other");
+        assert_eq!(html.format, "");
+        assert_eq!(html.ext, "html");
+        assert_eq!(html.kind, "other");
     }
 }

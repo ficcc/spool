@@ -3,7 +3,7 @@
 //! Pause stops yt-dlp but keeps its working folder; Resume runs it again on the same folder and
 //! it carries on from its partial pieces.
 
-use crate::jobs::{Cookie, JobManager, Stop, CANCEL, PAUSE, RUN};
+use crate::jobs::{Cookie, JobManager, Status, Stop, CANCEL, PAUSE, RUN};
 use crate::tools::Tools;
 use crate::util::{data_dir, format_bytes, NoWindow};
 use anyhow::{bail, Result};
@@ -23,6 +23,7 @@ pub struct YtRun {
     pub selector: String,
     pub referer: String,
     pub user_agent: String,
+    pub proxy: String,
     pub cookies: Vec<Cookie>,
     pub connections: u32,
     pub limit_kbps: u32,
@@ -122,7 +123,7 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
 
     let mut args = base_args(tools);
     args.extend(["--newline".into(), "--progress".into(), "--no-mtime".into(), "--continue".into()]);
-    args.extend(["--concurrent-fragments".into(), run.connections.clamp(1, 16).to_string()]);
+    args.extend(["--concurrent-fragments".into(), crate::settings::clamp_connections(run.connections).to_string()]);
     args.extend(["-P".into(), format!("home:{}", run.dir.display()), "-P".into(), format!("temp:{}", work.display())]);
     let name = if run.title.trim().is_empty() || run.title == "Video" {
         "%(title).150B [%(id)s].%(ext)s".to_string()
@@ -150,6 +151,9 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
         if !run.user_agent.is_empty() {
             args.extend(["--user-agent".into(), run.user_agent.clone()]);
         }
+    }
+    if !run.proxy.trim().is_empty() {
+        args.extend(["--proxy".into(), run.proxy.trim().to_string()]);
     }
     let audio = run.mode == "audio";
     if audio {
@@ -209,7 +213,7 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
     drop(tx);
 
     jobs.update(job_id, |j| {
-        j.status = "downloading".into();
+        j.status = Status::Downloading;
         j.phase = "Starting".into();
         j.detail = "Asking the site for the video…".into();
     });
@@ -232,7 +236,7 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
                     let total = if total > 0.0 { total } else { estimate };
                     let phase = if audio { "Downloading audio" } else if kind == "audio" { "Downloading the sound" } else { "Downloading video" };
                     jobs.update(job_id, |j| {
-                        j.status = "downloading".into();
+                        j.status = Status::Downloading;
                         j.phase = phase.into();
                         j.downloaded = done as u64;
                         j.size = total as u64;
@@ -244,10 +248,10 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
                         };
                     });
                 } else if line.starts_with("[Merger]") {
-                    jobs.update(job_id, |j| { j.status = "saving".into(); j.phase = "Joining video and sound".into(); j.detail = j.phase.clone(); j.speed = 0.0; });
+                    jobs.update(job_id, |j| { j.status = Status::Saving; j.phase = "Joining video and sound".into(); j.detail = j.phase.clone(); j.speed = 0.0; });
                 } else if line.starts_with("[ExtractAudio]") {
                     let label = if run.audio_format == "m4a" { "Saving audio" } else { "Converting to MP3" };
-                    jobs.update(job_id, |j| { j.status = "saving".into(); j.phase = label.into(); j.detail = label.into(); j.speed = 0.0; });
+                    jobs.update(job_id, |j| { j.status = Status::Saving; j.phase = label.into(); j.detail = label.into(); j.speed = 0.0; });
                 } else if line.starts_with("ERROR:") {
                     errors.push(line);
                 }
@@ -291,13 +295,13 @@ async fn inner(run: &YtRun, tools: &Tools, job_id: &str, jobs: Arc<JobManager>, 
 }
 
 #[cfg(windows)]
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     let _ = std::process::Command::new("taskkill").args(["/pid", &pid.to_string(), "/T", "/F"]).no_window().status();
 }
 
 /// yt-dlp was started as the leader of its own process group, so the group has its id.
 #[cfg(unix)]
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     unsafe {
         libc::killpg(pid as libc::pid_t, libc::SIGKILL);
     }

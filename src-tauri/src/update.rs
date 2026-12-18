@@ -8,6 +8,7 @@
 //! the new version opens.
 
 use crate::core::core;
+use crate::jobs::Status;
 use serde::Serialize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -207,7 +208,7 @@ pub async fn install(app: AppHandle) -> Result<(), String> {
 /// installed, so it opens its window (Spool may have been started hidden, in the tray).
 async fn pause_for_update() {
     let c = core();
-    let ids: Vec<String> = c.jobs.snapshot().iter().filter(|j| j.is_running() || j.status == "queued").map(|j| j.id.clone()).collect();
+    let ids: Vec<String> = c.jobs.snapshot().iter().filter(|j| j.is_running() || j.status == Status::Queued).map(|j| j.id.clone()).collect();
     let _ = std::fs::write(crate::util::data_dir().join(RESUME_FILE), serde_json::to_vec(&ids).unwrap_or_default());
     if ids.is_empty() {
         return;
@@ -233,7 +234,7 @@ pub fn resume_after_update() -> bool {
     let _ = std::fs::remove_file(&path);
     let ids: Vec<String> = serde_json::from_slice(&bytes).unwrap_or_default();
     for id in ids {
-        if core().jobs.get(&id).map(|j| j.status == "paused").unwrap_or(false) {
+        if core().jobs.get(&id).map(|j| j.status == Status::Paused).unwrap_or(false) {
             crate::core::resume(&id);
         }
     }

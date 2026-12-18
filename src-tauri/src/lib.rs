@@ -1,6 +1,9 @@
 pub mod core;
 mod engine_http;
 mod engine_ytdlp;
+mod geoip;
+mod engine_torrent;
+mod torrent_map;
 pub mod ext;
 mod grab;
 pub mod host;
@@ -115,8 +118,6 @@ fn with_title_bar<'a, R: tauri::Runtime, M: Manager<R>>(b: WebviewWindowBuilder<
 
 // ---------- tray ----------
 
-const RUNNING: [&str; 3] = ["starting", "downloading", "saving"];
-
 /// The tray menu as last built: which downloads it lists (rebuilt only when that changes) and
 /// their items, whose text is updated in place so an open menu is never swapped out.
 struct TrayMenu {
@@ -137,9 +138,9 @@ fn short(name: &str, max: usize) -> String {
 
 fn tray_line(j: &jobs::Job) -> String {
     let name = short(if j.file_name.is_empty() { &j.title } else { &j.file_name }, 42);
-    let state = if j.status == "paused" {
+    let state = if j.status == jobs::Status::Paused {
         "Paused".to_string()
-    } else if j.status == "saving" {
+    } else if j.status == jobs::Status::Saving {
         "Saving".to_string()
     } else if j.size > 0 {
         format!("{}%", ((j.downloaded as f64 / j.size as f64) * 100.0).floor() as u64)
@@ -155,8 +156,8 @@ fn tray_line(j: &jobs::Job) -> String {
 /// or Resume all. The tooltip sums them up.
 pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
     let Some(tray) = app.tray_by_id("main") else { return };
-    let active: Vec<&jobs::Job> = all.iter().filter(|j| RUNNING.contains(&j.status.as_str()) || j.status == "paused").take(8).collect();
-    let running = active.iter().filter(|j| RUNNING.contains(&j.status.as_str())).count();
+    let active: Vec<&jobs::Job> = all.iter().filter(|j| j.status.is_running() || j.status == jobs::Status::Paused).take(8).collect();
+    let running = active.iter().filter(|j| j.status.is_running()).count();
     let lines: Vec<String> = active.iter().map(|j| tray_line(j)).collect();
     let update = update::status();
     let offer = if update.available.is_empty() { String::new() } else { format!("Install Spool {}…", update.available) };
@@ -214,13 +215,13 @@ pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
 }
 
 fn pause_all() {
-    for j in core().jobs.snapshot().iter().filter(|j| RUNNING.contains(&j.status.as_str())) {
+    for j in core().jobs.snapshot().iter().filter(|j| j.status.is_running()) {
         core::pause(&j.id);
     }
 }
 
 fn resume_all() {
-    for j in core().jobs.snapshot().iter().filter(|j| j.status == "paused") {
+    for j in core().jobs.snapshot().iter().filter(|j| j.status == jobs::Status::Paused) {
         core::resume(&j.id);
     }
 }
@@ -421,15 +422,144 @@ async fn reprobe(id: String) {
     core::reprobe(&id).await;
 }
 
+/// The sidebar section the main window should show now, once (set when a torrent is opened).
+#[tauri::command]
+fn take_view() -> Option<String> {
+    core::take_view()
+}
+
+/// The live files, peers and trackers of a torrent job.
+#[tauri::command]
+async fn torrent_details(id: String) -> Result<engine_torrent::TorrentDetails, String> {
+    let gid = core().jobs.get(&id).map(|j| j.torrent.gid).unwrap_or_default();
+    if gid.is_empty() {
+        return Ok(engine_torrent::TorrentDetails::default());
+    }
+    Ok(engine_torrent::details(&gid).await)
+}
+
+#[tauri::command]
+async fn torrent_engine_status() -> engine_torrent::EngineStatus {
+    engine_torrent::engine_status().await
+}
+
+#[tauri::command]
+async fn torrent_stop_seeding(id: String) -> Result<(), String> {
+    engine_torrent::stop_seeding(&id).await
+}
+
+#[tauri::command]
+async fn torrent_start_seeding(id: String) -> Result<(), String> {
+    engine_torrent::start_seeding(&id).await
+}
+
+#[tauri::command]
+async fn torrent_set_files(id: String, only_files: Option<Vec<usize>>) -> Result<(), String> {
+    let c = core();
+    let job = c.jobs.get(&id).ok_or_else(|| "That torrent is gone.".to_string())?;
+    if job.engine != "torrent" {
+        return Err("That is not a torrent.".into());
+    }
+    if let Some(list) = &only_files {
+        if list.is_empty() {
+            return Err("Select at least one file.".into());
+        }
+    }
+    let gid = job.torrent.gid.clone();
+    if !gid.is_empty() {
+        engine_torrent::set_files(&gid, only_files.clone()).await?;
+    }
+    c.jobs.update(&id, |j| j.torrent.selected_files = only_files);
+    Ok(())
+}
+
+#[tauri::command]
+async fn torrent_recheck(id: String) -> Result<(), String> {
+    engine_torrent::recheck(&id).await
+}
+
+#[tauri::command]
+async fn torrent_reannounce(id: String) -> Result<(), String> {
+    engine_torrent::reannounce(&id).await
+}
+
+#[tauri::command]
+async fn torrent_set_trackers(id: String, trackers: Vec<String>) -> Result<(), String> {
+    engine_torrent::set_trackers(&id, trackers).await
+}
+
+#[tauri::command]
+async fn torrent_preview(id: String) -> Result<engine_torrent::TorrentPreview, String> {
+    engine_torrent::preview(&id).await
+}
+
+#[tauri::command]
+async fn remove_torrent_with_files(id: String) -> Result<(), String> {
+    core::remove_with_files(&id).await
+}
+
+#[tauri::command]
+async fn torrent_export(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let job = core().jobs.get(&id).ok_or_else(|| "That torrent is gone.".to_string())?;
+    let bytes = engine_torrent::export_bytes(&id).await?;
+    let base = if job.torrent.name.trim().is_empty() { "torrent".to_string() } else { crate::util::clean_name(&job.torrent.name) };
+    let suggested = format!("{base}.torrent");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("Save .torrent")
+        .add_filter("Torrent file", &["torrent"])
+        .set_file_name(suggested)
+        .save_file(move |path| {
+            let _ = tx.send(path.map(|p| p.to_string()));
+        });
+    let Some(path) = rx.await.ok().flatten() else { return Ok(None) };
+    std::fs::write(&path, &bytes).map_err(|e| format!("The .torrent could not be saved: {e}"))?;
+    Ok(Some(path))
+}
+
+/// "Change link" on a paused or failed download: swap in a fresh URL and look at it again.
+/// The engine re-checks size and ETag on resume, so a different file starts over cleanly.
+#[tauri::command]
+fn update_job_url(id: String, url: String) -> Result<(), String> {
+    if !crate::torrent_map::has_scheme(&url, "http://") && !crate::torrent_map::has_scheme(&url, "https://") {
+        return Err("That is not a web address.".into());
+    }
+    let c = core();
+    let Some(job) = c.jobs.get(&id) else {
+        return Err("This download is gone.".into());
+    };
+    if !matches!(job.status, jobs::Status::Paused | jobs::Status::Error | jobs::Status::Cancelled) {
+        return Err("You can only change the link of a paused or failed download.".into());
+    }
+    c.jobs.update(&id, |j| {
+        j.url = url;
+        j.probe = "probing".into();
+        j.probe_error.clear();
+        j.note = "Link changed; Spool re-checks it before resuming.".into();
+    });
+    Ok(())
+}
+
 #[tauri::command]
 fn get_settings() -> Settings {
     core().settings.get()
 }
 
 #[tauri::command]
-fn set_settings(settings: Settings) -> Settings {
-    let saved = core().settings.set(settings);
-    core::broadcast_settings(core());
+async fn set_settings(settings: Settings) -> Settings {
+    let c = core();
+    let before = c.settings.get();
+    let saved = c.settings.set(settings);
+    let seeds_turned_off = !before.stop_seeding_after_download && saved.stop_seeding_after_download;
+    let needs_sync = crate::settings::torrent_sync_needed(&before, &saved);
+    if seeds_turned_off {
+        engine_torrent::stop_all_seeding(&c.jobs).await;
+    }
+    if needs_sync {
+        engine_torrent::sync_settings().await;
+    }
+    core::broadcast_settings(c);
     saved
 }
 
@@ -475,6 +605,8 @@ fn app_info() -> Value {
 
 pub fn run() {
     let background = std::env::args().any(|a| a == "--background");
+    // A .torrent opened from Explorer arrives as an argument: start its download once core is up.
+    let torrents: Vec<String> = std::env::args().skip(1).filter(|a| a.to_lowercase().ends_with(".torrent")).collect();
     let mut context = tauri::generate_context!();
     // A test copy pointed at an update server on this computer (STREAMPULSE_UPDATE_URL) may use
     // plain http; everything else must be https.
@@ -485,7 +617,16 @@ pub fn run() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !args.iter().any(|a| a == "--background") {
+            // A .torrent opened from Explorer while Spool is already running: start it here.
+            let mut opened = false;
+            for a in args.iter() {
+                if a.to_lowercase().ends_with(".torrent") {
+                    opened = true;
+                    let title = std::path::Path::new(a).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                    let _ = core::request(StartRequest { url: a.clone(), title, ..Default::default() });
+                }
+            }
+            if opened || !args.iter().any(|a| a == "--background") {
                 show_main_window(app);
             }
         }))
@@ -493,6 +634,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let handle = app.handle().clone();
+            if let Ok(dir) = handle.path().resource_dir() {
+                crate::geoip::init(dir.join("geoip").join("dbip-country-lite.mmdb"));
+            }
             let tools = Arc::new(tools::Tools::new());
             {
                 let h = handle.clone();
@@ -518,6 +662,19 @@ pub fn run() {
             ext::spawn_server();
             core::spawn_ticker(c.clone());
             core::spawn_scheduler(c.clone());
+            // A .torrent opened from Explorer (this first launch): start its download.
+            for path in &torrents {
+                let title = std::path::Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                if let Err(e) = core::request(StartRequest { url: path.clone(), title, ..Default::default() }) {
+                    eprintln!("torrent: {e}");
+                }
+            }
+            {
+                let (jobs, settings) = (c.jobs.clone(), c.settings.get());
+                tauri::async_runtime::spawn(async move {
+                    engine_torrent::startup(jobs, &settings).await;
+                });
+            }
             // On every start: see what is installed, then (if wanted) look for updates. Nothing is
             // downloaded here; the window asks the person first.
             let check = c.settings.get().check_updates_on_open;
@@ -593,7 +750,7 @@ pub fn run() {
                 if let Some(id) = window.label().strip_prefix("dl-") {
                     let id = id.to_string();
                     tauri::async_runtime::spawn(async move {
-                        let waiting = crate::core::core().jobs.get(&id).map(|j| j.status == "pending").unwrap_or(false);
+                        let waiting = crate::core::core().jobs.get(&id).map(|j| j.status == jobs::Status::Pending).unwrap_or(false);
                         if waiting {
                             crate::core::cancel(&id);
                         }
@@ -627,6 +784,11 @@ pub fn run() {
             update_tools,
             update_and_retry,
             reprobe,
+            update_job_url,
+            take_view,
+    torrent_details, torrent_engine_status, torrent_stop_seeding, torrent_start_seeding, torrent_set_files,
+    torrent_recheck, torrent_reannounce, torrent_set_trackers, torrent_preview,
+    remove_torrent_with_files, torrent_export,
             get_settings,
             set_settings,
             show_in_main,

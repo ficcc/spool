@@ -49,6 +49,81 @@ pub struct Cookie {
     pub expiration_date: Option<f64>,
 }
 
+/// One download's place in its life. The strings are what the windows and the browser
+/// extension see, so they stay exactly as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    #[default]
+    Pending,
+    Queued,
+    Starting,
+    Downloading,
+    Saving,
+    Paused,
+    Scheduled,
+    Done,
+    Error,
+    Cancelled,
+}
+
+impl Status {
+    /// The wire string for this state (kept identical to the old raw strings).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Pending => "pending",
+            Status::Queued => "queued",
+            Status::Starting => "starting",
+            Status::Downloading => "downloading",
+            Status::Saving => "saving",
+            Status::Paused => "paused",
+            Status::Scheduled => "scheduled",
+            Status::Done => "done",
+            Status::Error => "error",
+            Status::Cancelled => "cancelled",
+        }
+    }
+
+    /// Bytes are moving right now (as opposed to waiting, paused or finished).
+    pub fn is_running(self) -> bool {
+        matches!(self, Status::Starting | Status::Downloading | Status::Saving)
+    }
+}
+
+/// The torrent's own metadata and live state (empty for non-torrent jobs).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TorrentInfo {
+    /// The torrent's info-hash (40-char lower-case hex) while the engine knows it.
+    pub gid: String,
+    /// Lower-case hex info hash of the torrent.
+    pub info_hash: String,
+    /// The torrent name from `bittorrent.info.name`.
+    pub name: String,
+    /// Connected seeders (the engine's live seeder count).
+    pub seeders: u32,
+    /// Connected peers.
+    pub peers: u32,
+    pub uploaded: u64,
+    pub upload_speed: f64,
+    /// uploaded / downloaded (0 while nothing is downloaded).
+    pub ratio: f64,
+    /// Announce list, flattened and de-duplicated.
+    pub trackers: Vec<String>,
+    /// No `bittorrent.info` and no size yet.
+    pub fetching_metadata: bool,
+    /// Download finished and the torrent is still seeding in the engine.
+    pub seeding: bool,
+    /// Files to fetch (librqbit file indices); None = all files.
+    pub selected_files: Option<Vec<usize>>,
+    /// Milliseconds counted while this job has been seeding (persisted).
+    pub seed_time_ms: u64,
+    /// A manual Start seeding; automatic ratio/time limits do not stop this seeding stretch.
+    pub seed_override: bool,
+    /// Uploaded bytes from handles before the current one (the ratio is cumulative).
+    pub uploaded_base: u64,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Job {
@@ -62,8 +137,7 @@ pub struct Job {
     pub format: String,
     /// "http" (our own multi-part downloader) or "ytdlp"
     pub engine: String,
-    /// pending | queued | starting | downloading | saving | paused | scheduled | done | error | cancelled
-    pub status: String,
+    pub status: Status,
     pub phase: String,
     pub detail: String,
     pub error: String,
@@ -91,6 +165,8 @@ pub struct Job {
     pub resumable: bool,
     pub start_at: Option<u64>,
     pub limit_kbps: u32,
+    /// "Start now" on a queued download: run it even when the global cap is full (one run).
+    pub force_start: bool,
     pub audio_format: String,
     pub user_agent: String,
     /// the error is one a newer yt-dlp usually fixes
@@ -101,11 +177,21 @@ pub struct Job {
     /// of them run at once, the rest wait their turn ("queued").
     pub batch: String,
     pub batch_limit: u32,
+    /// BitTorrent details (empty for every other kind of download).
+    pub torrent: TorrentInfo,
 
     // where a paused plain file stopped
     pub parts: Vec<Part>,
     pub part_path: String,
     pub final_path: String,
+    /// The server's validators when the file was first fetched, so a resume can tell the remote
+    /// file changed and start over instead of corrupting the download (empty = unknown).
+    pub etag: String,
+    pub last_modified: String,
+    /// An optional expected SHA-256 hex the person pasted; verified after the download.
+    pub verify_checksum: String,
+    /// "" (not checked) | "ok" | "mismatch: …" | "error: …"
+    pub checksum_result: String,
 
     /// the site's cookies, kept in memory only (never written to disk)
     #[serde(skip)]
@@ -114,7 +200,7 @@ pub struct Job {
 
 impl Job {
     pub fn is_running(&self) -> bool {
-        matches!(self.status.as_str(), "starting" | "downloading" | "saving")
+        self.status.is_running()
     }
 }
 
@@ -147,16 +233,16 @@ impl JobManager {
         for job in jobs.iter_mut() {
             // Whatever was running when the app closed comes back paused, ready to resume.
             // Those still waiting their turn come back paused too, so nothing starts on its own.
-            if job.is_running() || job.status == "queued" {
-                job.status = "paused".into();
+            if job.is_running() || job.status == Status::Queued {
+                job.status = Status::Paused;
                 job.phase = "Paused when Spool closed".into();
                 job.speed = 0.0;
             }
-            if job.status == "pending" {
-                job.status = "cancelled".into();
+            if job.status == Status::Pending {
+                job.status = Status::Cancelled;
             }
         }
-        jobs.retain(|j| j.status != "cancelled");
+        jobs.retain(|j| j.status != Status::Cancelled);
         JobManager { jobs: Mutex::new(jobs), stops: Mutex::new(HashMap::new()), dirty: AtomicBool::new(true), store }
     }
 
@@ -195,7 +281,7 @@ impl JobManager {
             if job.size > 0 {
                 job.fraction = (job.downloaded as f64 / job.size as f64).min(1.0);
             }
-            if job.status == "done" {
+            if job.status == Status::Done {
                 job.fraction = 1.0;
                 job.speed = 0.0;
             }
@@ -226,7 +312,7 @@ impl JobManager {
             return None;
         }
         let snap = self.snapshot();
-        let keep: Vec<&Job> = snap.iter().filter(|j| j.status != "pending" && j.status != "cancelled").collect();
+        let keep: Vec<&Job> = snap.iter().filter(|j| j.status != Status::Pending && j.status != Status::Cancelled).collect();
         if let Ok(bytes) = serde_json::to_vec(&keep) {
             let tmp = self.store.with_extension("tmp");
             if std::fs::write(&tmp, bytes).is_ok() {
@@ -241,4 +327,65 @@ pub fn new_job_id() -> String {
     use std::sync::atomic::AtomicU64;
     static SEQ: AtomicU64 = AtomicU64::new(0);
     format!("sp{}{}", now_ms(), SEQ.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Status;
+
+    /// The wire format must stay byte-for-byte identical to the old raw strings, so the
+    /// windows and the extension keep working unchanged.
+    #[test]
+    fn status_serde_matches_as_str() {
+        let all = [
+            Status::Pending,
+            Status::Queued,
+            Status::Starting,
+            Status::Downloading,
+            Status::Saving,
+            Status::Paused,
+            Status::Scheduled,
+            Status::Done,
+            Status::Error,
+            Status::Cancelled,
+        ];
+        for s in all {
+            let json = serde_json::to_string(&s).unwrap();
+            assert_eq!(json, format!("\"{}\"", s.as_str()));
+            let back: Status = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, s);
+        }
+    }
+
+    #[test]
+    fn torrent_info_uses_camel_case_and_defaults() {
+        let info = crate::jobs::TorrentInfo {
+            gid: "g".into(), info_hash: "abc".into(), name: "iso".into(), seeders: 3, peers: 12,
+            uploaded: 100, upload_speed: 5.5, ratio: 0.5, trackers: vec!["udp://t.example:80".into()],
+            fetching_metadata: false, seeding: false, selected_files: None, seed_time_ms: 0, seed_override: false, uploaded_base: 0,
+        };
+        let v = serde_json::to_value(&info).unwrap();
+        assert_eq!(v["infoHash"], "abc");
+        assert_eq!(v["uploadSpeed"], 5.5);
+        assert_eq!(v["fetchingMetadata"], false);
+        assert_eq!(v["seeding"], false);
+        assert_eq!(v["seedTimeMs"], 0);
+        assert_eq!(v["seedOverride"], false);
+        assert_eq!(v["uploadedBase"], 0);
+        assert!(v["selectedFiles"].is_null());
+        let picked = crate::jobs::TorrentInfo { selected_files: Some(vec![0, 2]), ..Default::default() };
+        assert_eq!(serde_json::to_value(&picked).unwrap()["selectedFiles"], serde_json::json!([0, 2]));
+        let back: crate::jobs::TorrentInfo = serde_json::from_value(v).unwrap();
+        assert_eq!(back.peers, 12);
+        let seeding = crate::jobs::TorrentInfo { seeding: true, ..Default::default() };
+        assert_eq!(serde_json::to_value(&seeding).unwrap()["seeding"], true);
+        let job = crate::jobs::Job::default();
+        let j = serde_json::to_value(&job).unwrap();
+        assert_eq!(j["torrent"]["fetchingMetadata"], false);
+        let seeded = crate::jobs::TorrentInfo { seed_time_ms: 90_000, seed_override: true, uploaded_base: 250, ..Default::default() };
+        let sv = serde_json::to_value(&seeded).unwrap();
+        assert_eq!(sv["seedTimeMs"], 90_000);
+        assert_eq!(sv["seedOverride"], true);
+        assert_eq!(sv["uploadedBase"], 250);
+    }
 }

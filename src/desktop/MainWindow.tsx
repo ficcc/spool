@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { open } from '@tauri-apps/plugin-dialog';
 import { UpdateNotices } from './AppUpdate';
 import {
   api,
@@ -16,6 +18,7 @@ import {
   timeLeft,
   type Job,
   type Settings,
+  type Status,
   type Tab,
   type ToolsStatus,
 } from './api';
@@ -23,8 +26,10 @@ import { MainControls, TbButton, TitleBar, usePinned } from './TitleBar';
 import { Lanes, Thumb } from './parts';
 import { FileTile, Icon, type IconName } from './icons';
 import { SettingsView } from './SettingsView';
+import { TorrentPanel, TorrentsList } from './TorrentsView';
+import { JobMenu } from './JobMenu';
 
-type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'video' | 'audio' | 'file' | 'tabs' | 'grab' | 'settings';
+type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'torrents' | 'video' | 'audio' | 'file' | 'tabs' | 'grab' | 'settings';
 
 const VIEW_TITLE: Record<View, string> = {
   all: 'Downloads',
@@ -33,6 +38,7 @@ const VIEW_TITLE: Record<View, string> = {
   scheduled: 'Scheduled',
   failed: 'Failed',
   saved: 'Saved',
+  torrents: 'Torrents',
   video: 'Videos',
   audio: 'Music',
   file: 'Files',
@@ -41,8 +47,20 @@ const VIEW_TITLE: Record<View, string> = {
   settings: 'Settings',
 };
 
+/** A native notification when a download finishes, when the webview lets us. */
+function notify(title: string, body: string) {
+  try {
+    if (typeof Notification === 'undefined') return;
+    const show = () => new Notification(title, { body });
+    if (Notification.permission === 'granted') show();
+    else if (Notification.permission !== 'denied') void Notification.requestPermission().then((p) => p === 'granted' && show());
+  } catch {
+    // this webview has no notifications
+  }
+}
+
 function inView(j: Job, v: View): boolean {
-  if (j.status === 'cancelled') return v === 'all';
+  if (j.status === 'cancelled') return v === 'all' || v === 'torrents';
   switch (v) {
     case 'active':
       return isRunning(j) || j.status === 'pending' || j.status === 'queued';
@@ -54,10 +72,12 @@ function inView(j: Job, v: View): boolean {
       return j.status === 'error';
     case 'saved':
       return j.status === 'done';
+    case 'torrents':
+      return j.engine === 'torrent';
     case 'video':
     case 'audio':
     case 'file':
-      return kindOf(j) === v;
+      return j.engine !== 'torrent' && kindOf(j) === v;
     default:
       return true;
   }
@@ -76,6 +96,10 @@ export function MainWindow() {
   const [updatePromptDismissed, setUpdatePromptDismissed] = useState(false);
   const [confirmRetry, setConfirmRetry] = useState<Job | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [menuError, setMenuError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<Job | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [trackerEdit, setTrackerEdit] = useState<{ id: string; nonce: number } | null>(null);
   const [busyUpdate, setBusyUpdate] = useState(false);
 
   useEffect(() => {
@@ -84,6 +108,9 @@ export function MainWindow() {
     void api.extensionConnected().then(setExtOnline);
     void api.tools().then(setTools);
     void api.settings().then(setSettings);
+    void api.takeView().then((v) => {
+      if (v) setView(v as View);
+    });
     const offs = [
       on<Job[]>('jobs', setJobs),
       on<Tab[]>('tabs', setTabs),
@@ -101,15 +128,82 @@ export function MainWindow() {
     return () => offs.forEach((f) => f());
   }, []);
 
+  // Dropping a .torrent file onto the window downloads the torrent's contents.
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    void getCurrentWebviewWindow()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === 'drop') {
+          for (const p of event.payload.paths) {
+            if (p.toLowerCase().endsWith('.torrent')) void api.request({ url: p });
+          }
+        }
+      })
+      .then((un) => (stop = un));
+    return () => {
+      stop?.();
+    };
+  }, []);
+
+  // Clipboard URL watcher: when a new web address is copied, offer it in the paste box (only
+  // when the box is empty, so it never overwrites what the person is typing).
+  const lastClip = useRef('');
+  useEffect(() => {
+    let dead = false;
+    const poll = async () => {
+      try {
+        const text = ((await navigator.clipboard.readText()) || '').trim();
+        if (text && /^https?:\/\//i.test(text) && text !== lastClip.current && !paste) {
+          lastClip.current = text;
+          setPaste(text);
+        }
+      } catch {
+        // clipboard not readable without focus/permission
+      }
+      if (!dead) setTimeout(poll, 1500);
+    };
+    void poll();
+    return () => {
+      dead = true;
+    };
+  }, [paste]);
+
+  // A notification when a download reaches done or error.
+  const lastStatus = useRef<Map<string, Status>>(new Map());
+  useEffect(() => {
+    for (const j of jobs) {
+      const before = lastStatus.current.get(j.id);
+      if (before && before !== j.status && (j.status === 'done' || j.status === 'error')) {
+        notify(j.status === 'done' ? 'Spool · saved' : 'Spool · failed', j.files[0] || j.title || j.url);
+      }
+      lastStatus.current.set(j.id, j.status);
+    }
+    for (const id of [...lastStatus.current.keys()]) {
+      if (!jobs.some((j) => j.id === id)) lastStatus.current.delete(id);
+    }
+  }, [jobs]);
+
   useEffect(() => {
     const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null);
+    };
     window.addEventListener('click', close);
     window.addEventListener('blur', close);
+    window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('click', close);
       window.removeEventListener('blur', close);
+      window.removeEventListener('keydown', onKey);
     };
   }, []);
+
+  const openTrackers = (job: Job) => {
+    setView('torrents');
+    setSelected(job.id);
+    setTrackerEdit((t) => ({ id: job.id, nonce: (t?.nonce ?? 0) + 1 }));
+    requestAnimationFrame(() => document.querySelector('.tbottom')?.scrollIntoView({ block: 'nearest' }));
+  };
 
   const visible = useMemo(() => jobs.filter((j) => j.status !== 'pending' || view === 'active'), [jobs, view]);
   const counts = useMemo(() => {
@@ -122,7 +216,7 @@ export function MainWindow() {
   const list = visible.filter((j) => inView(j, view));
   // "Clear finished": what this view shows that is over (saved, failed or cancelled). Files stay.
   const finishedHere = list.filter((j) => j.status === 'done' || j.status === 'error' || j.status === 'cancelled');
-  const sel = jobs.find((j) => j.id === selected) || list[0] || null;
+  const sel = view === 'torrents' ? list.find((j) => j.id === selected) || list[0] || null : jobs.find((j) => j.id === selected) || list[0] || null;
 
   // The title row's one finding: what's moving, how long, and what needs you.
   const moving = jobs.filter((j) => j.status === 'downloading' && j.size > 0);
@@ -147,9 +241,11 @@ export function MainWindow() {
 
   async function submitPaste(e: React.FormEvent, mode: 'video' | 'audio' = 'video') {
     e.preventDefault();
-    const url = paste.trim();
-    if (!/^https?:\/\//i.test(url)) {
-      setPasteError('Paste a web address that starts with http:// or https://');
+    // Windows' "Copy as path" wraps the path in quotes; strip them.
+    const url = paste.trim().replace(/^"|"$/g, '').trim();
+    // A web address, a magnet: link, or a .torrent file path (which starts the torrent).
+    if (!/^https?:\/\//i.test(url) && !/^magnet:/i.test(url) && !/\.torrent$/i.test(url)) {
+      setPasteError('Paste a web address (http:// or https://), a magnet: link, or a .torrent file path');
       return;
     }
     setPasteError('');
@@ -159,6 +255,11 @@ export function MainWindow() {
     } catch (err) {
       setPasteError(String(err));
     }
+  }
+
+  async function addTorrentFile() {
+    const picked = await open({ multiple: false, filters: [{ name: 'Torrent file', extensions: ['torrent'] }] });
+    if (typeof picked === 'string') void api.request({ url: picked });
   }
 
   function primaryAction(j: Job): { label: string; due?: boolean; run: () => void } {
@@ -233,6 +334,7 @@ export function MainWindow() {
           {nav('scheduled', 'scheduled', 'Scheduled')}
           {nav('failed', 'failed', 'Failed', counts.failed, true)}
           {nav('saved', 'saved', 'Saved')}
+          {nav('torrents', 'torrents', 'Torrents')}
           <div className="navgroup">Kind</div>
           {nav('file', 'files', 'Files')}
           {nav('audio', 'music', 'Music')}
@@ -291,6 +393,12 @@ export function MainWindow() {
                     </p>
                   </div>
                   <div className="actions">
+                    {view === 'torrents' && (
+                      <button className="btn" onClick={() => void addTorrentFile()} title="Pick a .torrent file to download">
+                        <Icon name="plus" />
+                        Add .torrent file
+                      </button>
+                    )}
                     {view !== 'grab' && (
                       <button className="btn" onClick={() => setView('grab')} title="List the files on a page open in your browser and pick which to download">
                         <Icon name="grab" />
@@ -315,6 +423,16 @@ export function MainWindow() {
                       <b>{pasteError}</b>
                     </div>
                     <button className="btn text" onClick={() => setPasteError('')}>
+                      Dismiss
+                    </button>
+                  </div>
+                )}
+                {menuError && (
+                  <div className="notice warn" role="alert">
+                    <div className="txt">
+                      <b>{menuError}</b>
+                    </div>
+                    <button className="btn text" onClick={() => setMenuError('')}>
                       Dismiss
                     </button>
                   </div>
@@ -354,9 +472,19 @@ export function MainWindow() {
                   </div>
                 )}
 
-                <div className={`cols ${view === 'tabs' || view === 'grab' ? 'single' : ''}`}>
+                <div className={`cols ${view === 'tabs' || view === 'grab' || view === 'torrents' ? 'single' : ''}`}>
                   <div>
-                    {view === 'grab' ? (
+                    {view === 'torrents' ? (
+                      <TorrentsList
+                        jobs={list}
+                        selectedId={sel?.id ?? null}
+                        onSelect={setSelected}
+                        onMenu={(job, x, y) => {
+                          setSelected(job.id);
+                          setMenu({ id: job.id, x, y });
+                        }}
+                      />
+                    ) : view === 'grab' ? (
                       <GrabTabsView tabs={tabs} extOnline={extOnline} />
                     ) : view === 'tabs' ? (
                       <TabsView tabs={tabs} extOnline={extOnline} />
@@ -408,6 +536,11 @@ export function MainWindow() {
                                     tabIndex={0}
                                     onClick={() => setSelected(j.id)}
                                     onDoubleClick={() => void api.openWindow(j.id)}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      setSelected(j.id);
+                                      setMenu({ id: j.id, x: e.clientX, y: e.clientY + 4 });
+                                    }}
                                     onKeyDown={(e) => e.key === 'Enter' && void api.openWindow(j.id)}
                                   >
                                     <td>
@@ -442,7 +575,7 @@ export function MainWindow() {
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                            setMenu({ id: j.id, x: r.right, y: r.bottom });
+                                            setMenu({ id: j.id, x: Math.max(8, r.right - 230), y: r.bottom + 4 });
                                           }}
                                         >
                                           <Icon name="more" />
@@ -458,7 +591,20 @@ export function MainWindow() {
                       </>
                     )}
                   </div>
-                  {view !== 'tabs' && view !== 'grab' && sel && <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />}
+                  {view === 'torrents' && sel && (
+                    <section className="panel tbottom" aria-label="Selected torrent">
+                      <TorrentPanel
+                        job={sel}
+                        settings={settings}
+                        onSettings={setSettings}
+                        editTrackersRequest={trackerEdit?.id === sel.id ? trackerEdit.nonce : undefined}
+                        onEditTrackersConsumed={() => setTrackerEdit(null)}
+                      />
+                    </section>
+                  )}
+                  {view !== 'tabs' && view !== 'grab' && view !== 'torrents' && sel && (
+                    <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />
+                  )}
                 </div>
               </>
             )}
@@ -466,7 +612,58 @@ export function MainWindow() {
         </div>
       </div>
 
-      {menu && <RowMenu job={jobs.find((j) => j.id === menu.id)!} x={menu.x} y={menu.y} close={() => setMenu(null)} />}
+      {menu && (() => {
+        const job = jobs.find((j) => j.id === menu.id);
+        return job ? (
+          <JobMenu
+            job={job}
+            x={menu.x}
+            y={menu.y}
+            close={() => setMenu(null)}
+            onError={(message) => setMenuError(message)}
+            onEditTrackers={openTrackers}
+            onConfirmDelete={(j) => setConfirmDelete(j)}
+          />
+        ) : null;
+      })()}
+
+      {confirmDelete && (
+        <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="del-h">
+          <div className="dialog">
+            <h2 id="del-h">Delete torrent files?</h2>
+            <p>
+              Remove “{displayName(confirmDelete)}” and delete its downloaded files? This cannot be undone.
+            </p>
+            <div className="buttons">
+              <button className="btn" disabled={deleting} onClick={() => setConfirmDelete(null)}>
+                Cancel
+              </button>
+              <span className="spacer" />
+              <button
+                className="btn text danger"
+                disabled={deleting}
+                onClick={() => {
+                  const id = confirmDelete.id;
+                  setDeleting(true);
+                  void api.removeTorrentWithFiles(id).then(
+                    () => {
+                      setDeleting(false);
+                      setConfirmDelete(null);
+                    },
+                    (e) => {
+                      setDeleting(false);
+                      setConfirmDelete(null);
+                      setMenuError(typeof e === 'string' ? e : 'The torrent could not be removed.');
+                    },
+                  );
+                }}
+              >
+                {deleting ? 'Deleting…' : 'Delete files'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {askUpdate && tools && (
         <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="upd-h">
@@ -702,34 +899,6 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
   );
 }
 
-function RowMenu({ job, x, y, close }: { job: Job; x: number; y: number; close: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  if (!job) return null;
-  const item = (label: string, run: () => void, danger?: boolean) => (
-    <button
-      className={`menuitem ${danger ? 'danger' : ''}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        run();
-        close();
-      }}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div ref={ref} className="menu" style={{ position: 'fixed', top: Math.min(y + 4, window.innerHeight - 220), left: Math.max(8, x - 220), zIndex: 40 }} onClick={(e) => e.stopPropagation()}>
-      {item('Open its window', () => void api.openWindow(job.id))}
-      {job.status === 'done' && item('Show in folder', () => void api.show(job.id))}
-      {item('Copy link', () => void navigator.clipboard?.writeText(job.url))}
-      {job.pageUrl && item('Copy page address', () => void navigator.clipboard?.writeText(job.pageUrl))}
-      {job.status === 'queued' && item('Take out of the line (pause)', () => void api.pause(job.id))}
-      {job.status !== 'done' && job.status !== 'cancelled' && item('Cancel download', () => void api.cancel(job.id), true)}
-      {item(job.status === 'done' ? 'Remove from list (keeps the file)' : 'Remove from list', () => void api.remove([job.id]), job.status !== 'done')}
-    </div>
-  );
-}
-
 function BrowserStrip({ tabs, total, onMore }: { tabs: Tab[]; total: number; onMore: () => void }) {
   return (
     <section className="panel" aria-labelledby="tabs-h">
@@ -799,16 +968,18 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
 
   if (!extOnline && !tabs) {
     return (
-      <div className="empty" style={{ textAlign: 'left' }}>
-        <b>Connect your browser</b>
-        Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension. Add it from the Chrome Web Store, then come back here.
-        <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-          <button className="btn primary" onClick={() => void api.openStore()}>
-            Open the Chrome Web Store
-          </button>
-          <button className="btn" onClick={() => void api.openExtensionFolder()}>
-            Show the full version's folder
-          </button>
+      <div className="stack">
+        <div className="empty" style={{ textAlign: 'left' }}>
+          <b>Connect your browser</b>
+          Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension. Add it from the Chrome Web Store, then come back here.
+          <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+            <button className="btn primary" onClick={() => void api.openStore()}>
+              Open the Chrome Web Store
+            </button>
+            <button className="btn" onClick={() => void api.openExtensionFolder()}>
+              Show the full version's folder
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -824,8 +995,8 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
     void api.grabTab(t.tabId);
   };
   return (
-    <>
-      <div className="notebox" style={{ marginTop: 0, marginBottom: 16 }}>
+    <div className="stack">
+      <div className="notebox">
         <b>Pick a page open in your browser.</b> Spool lists every file on it (documents, archives, pictures, videos) and you tick the ones to download. In Chrome you can also right-click any page and choose <b>Grab links with Spool</b>.
       </div>
       {pages.length === 0 ? (
@@ -875,23 +1046,25 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
           </tbody>
         </table>
       )}
-    </>
+    </div>
   );
 }
 
 function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean }) {
   if (!extOnline && !tabs) {
     return (
-      <div className="empty" style={{ textAlign: 'left' }}>
-        <b>Connect your browser</b>
-        Add the Spool extension to Chrome, Edge or Brave from the Chrome Web Store. For YouTube, Instagram and the other big video sites, load the full version from its folder instead, in your browser's extensions page with Developer mode on.
-        <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-          <button className="btn primary" onClick={() => void api.openStore()}>
-            Open the Chrome Web Store
-          </button>
-          <button className="btn" onClick={() => void api.openExtensionFolder()}>
-            Show the full version's folder
-          </button>
+      <div className="stack">
+        <div className="empty" style={{ textAlign: 'left' }}>
+          <b>Connect your browser</b>
+          Add the Spool extension to Chrome, Edge or Brave from the Chrome Web Store. For YouTube, Instagram and the other big video sites, load the full version from its folder instead, in your browser's extensions page with Developer mode on.
+          <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+            <button className="btn primary" onClick={() => void api.openStore()}>
+              Open the Chrome Web Store
+            </button>
+            <button className="btn" onClick={() => void api.openExtensionFolder()}>
+              Show the full version's folder
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -899,7 +1072,7 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
   const withVideos = (tabs || []).filter((t) => t.streams.length);
   const others = (tabs || []).filter((t) => !t.streams.length);
   return (
-    <>
+    <div className="stack">
       {withVideos.length === 0 && (
         <div className="empty">
           <b>No videos found in your tabs yet</b>
@@ -907,7 +1080,7 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
         </div>
       )}
       {withVideos.map((t) => (
-        <section className="panel" key={t.tabId} style={{ marginBottom: 14 }}>
+        <section className="panel" key={t.tabId}>
           <div className="head">
             <h2 style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               {t.favIconUrl ? <img src={t.favIconUrl} alt="" width={16} height={16} /> : null}
@@ -972,6 +1145,6 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
           ))}
         </section>
       )}
-    </>
+    </div>
   );
 }
