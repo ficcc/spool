@@ -11,7 +11,7 @@ A small bar sits on the player: Download saves the video, Audio saves only the s
 
 YOUR BROWSER'S DOWNLOADS, BETTER
 With Spool for Windows installed, the files you download in the browser go to Spool instead:
-• up to 16 connections at once, with an optional speed limit
+• up to 32 connections at once, with an optional speed limit
 • pause and resume, even after a restart
 • a window for each download: name, folder, size and connections before it starts, then its progress
 • schedule a download for later

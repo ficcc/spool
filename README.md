@@ -2,7 +2,7 @@
 
 <h1 align="center">Spool</h1>
 
-<p align="center">A free download manager for Windows, macOS and Linux. It catches what your browser downloads, pulls it over eight connections at once, and picks up where it stopped.</p>
+<p align="center">A free download manager for Windows, macOS and Linux. It catches what your browser downloads, pulls it over up to 32 connections at once, and picks up where it stopped.</p>
 
 <p align="center">
   <a href="https://github.com/ficcc/spool/releases/latest/download/Spool-setup.exe"><strong>Download for Windows</strong></a> ·
@@ -18,9 +18,11 @@
 ## What it does
 
 - **Catches your browser's downloads.** Chrome, Edge and Brave hand every file to Spool. Hold Alt while you click to let the browser keep one, or switch catching off for a site.
-- **Eight connections at once.** Plain files are split into parts that download side by side (1 to 16 connections), with an optional speed limit.
+- **Up to 32 connections at once.** Plain files are split into parts that download side by side (16 by default, 1 to 32), with an optional speed limit.
 - **Stops where you stop.** Pause a download, quit Spool, restart the PC: each part carries on from the byte it reached.
 - **Videos and audio from YouTube and 1000+ sites**, through [yt-dlp](https://github.com/yt-dlp/yt-dlp), with the quality list and real sizes before you start. Streams (HLS and DASH) are joined into one MP4 by [ffmpeg](https://ffmpeg.org).
+- **Torrents, built in.** Magnets and `.torrent` files run on an embedded engine with a qBittorrent-style panel: live peers, per-file selection, trackers, recheck/reannounce, seeding limits, UPnP, a stable listening port and speed limits.
+- **Grab links, organised by format.** List every file on a page and pick by category and exact format (JPG, PNG, MP4, PDF, ZIP and more), with counts, sizes and Select all/none per group.
 - **Every download gets its own window**: confirm the name, quality, folder and connections, then watch it there or hide it to the tray.
 - **Schedule** a download for later, and start Spool when you sign in so schedules run.
 - **Your login comes along.** Files you can open in the browser download too: the site's cookies go with that one download and are never stored.

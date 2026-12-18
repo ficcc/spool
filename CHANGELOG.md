@@ -2,6 +2,20 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## 1.0.7
+
+Spool now has a built-in torrent engine, faster downloads, a clearer Grab links window and a tidier interface.
+
+- **A new torrent engine.** Torrents run inside Spool on [librqbit](https://github.com/ikatson/rqbit) instead of a separate aria2 process: far more peers and much faster speeds on the same torrent, with no extra engine to install. Existing torrent jobs resume on upgrade.
+- **A torrent panel like qBittorrent's.** Every torrent has the full panel: details, live peers (client, TCP/uTP, country, download/upload speeds and totals), files with per-file selection, trackers with an editor, recheck, reannounce, export `.torrent`, force start, and Pause/Resume/Cancel/Remove. **Remove** keeps your files; **Remove and delete files** asks first and deletes only that torrent's files and empty folders.
+- **Seeding under your control.** Finished torrents keep sharing by default. Stop or start seeding per torrent, set a seed ratio or seed time limit, override a limit with Start seeding, and choose **Stop seeding after download** in Settings.
+- **Speed and connectivity.** UPnP is on by default; the listening port defaults to 6881 (with automatic fallback and a warning if it is busy); up to 1000 peers can connect per torrent; a peer blocklist URL, optional SOCKS5 proxy, live upload/download limits and country codes for peers are available in Settings.
+- **Torrents ask first.** Torrents follow **Ask before every download**: the window shows the torrent's name, total size, files and folder before anything starts, so you can untick files and choose where they go. Magnets, `.torrent` files, drag-and-drop and `.torrent` links all use the same window.
+- **Faster file and video downloads.** Connections per download now default to 16 and go up to 32, used by both plain ranged downloads and yt-dlp's concurrent fragments.
+- **Grab links organises every format.** Files are grouped into Images, Videos, Audio, Documents, Archives, Programs and Other, with exact-format chips (JPG, PNG, MP4, PDF, ZIP and more), per-group counts and sizes, and Select all/none for each group. Selection is kept across filters and search. The Grab window also uses the new full-page layout.
+- **A tidier interface.** Settings no longer sits in a narrow left-hand column: it fills the page, with two columns on wide windows. Pages share the same centred frame, margins, headers and panel spacing; the torrent actions sit in one full-width row; the download, pre-start and Grab windows share the same spacing and dialogs.
+- The browser extension's features are unchanged in this release; its package is rebuilt as 1.0.7 for the shared release.
+
 ## 1.0.6
 
 Spool leads with files. Paste any link to download it, whether it's a file, a podcast or a video.
