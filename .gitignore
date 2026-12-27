@@ -10,10 +10,23 @@ src-tauri/gen/
 .impeccable/
 .superpowers/
 *.log
+.dev-instance.json
 
 # the old Node.js YouTube helper from the first prototype (replaced by the app itself)
 native-host/
 release/
 
-# signing keys never go in the repository
+# local planning notes
+docs/superpowers/
+docs/v2-plan.md
+
+# signing keys, passwords and local secrets never go in the repository
 *.pem
+*.key
+*.p12
+*.pfx
+*password*.txt
+*-with-key.zip
+.env
+.env.*
+!.env.example

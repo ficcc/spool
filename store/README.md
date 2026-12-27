@@ -7,17 +7,16 @@ downloads YouTube links pasted into the app.
 
 ## The signing key
 
-The extension's private key is `spool-extension-key.pem`, kept **outside** the repository (on the
-maintainer's PC in `Documents\Spool private keys`). Its extension ID is `dbfballmknbkpfeikhfgegihmgffhcep`,
-which Spool for Windows already trusts. Back the key up somewhere safe and private; never commit it,
-attach it to a release or share it. `*.pem` is in `.gitignore`.
+The extension's private key is held by the maintainer, **outside** the repository. Its extension ID is
+`dbfballmknbkpfeikhfgegihmgffhcep`, which Spool for Windows already trusts. Back the key up somewhere
+safe and private; never commit it, attach it to a release or share it. `*.pem` is in `.gitignore`.
 
 ## Before you start
 
 1. Publish the website first: the stores check that the privacy policy link opens.
    Privacy policy: `https://ficcc.github.io/spool/privacy.html`
 2. Build the packages, pointing at the key:
-   `node scripts/package-extension.mjs --key "C:\Users\<you>\Documents\Spool private keys\spool-extension-key.pem"`
+   `node scripts/package-extension.mjs --key "<path to your key>.pem"`
 
 ## Chrome Web Store: the first upload keeps the ID
 

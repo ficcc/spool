@@ -6,9 +6,7 @@ Spool's torrents run on **librqbit 9.1.0** (Apache-2.0), embedded in the Spool p
 `src-tauri/Cargo.toml` pins the exact version (`=9.1.0`) with only the `default-tls`
 feature (the HTTP API client feature is not used). Only `src-tauri/src/engine_torrent.rs`
 imports librqbit; `src-tauri/src/torrent_map.rs` holds the pure mapping and planning helpers
-beside it. Everything else (core, jobs, lib, the windows) talks to those two. The design and the group A/B/D work
-around it live in `docs/superpowers/specs/2026-12-15-torrent-gaps-design.md` and the
-three `docs/superpowers/plans/2026-12-15-torrent-gaps-*.md` plans.
+beside it. Everything else (core, jobs, lib, the windows) talks to those two.
 
 ## How torrents live in Spool
 
