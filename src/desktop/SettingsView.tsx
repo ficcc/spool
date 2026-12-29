@@ -605,7 +605,7 @@ export function SettingsView({
           <div className="setrow">
             <div className="l">
               <b>Catch downloads from the browser</b>
-              <span>Files you download in Chrome or Edge open in Spool instead. Hold Alt while clicking to let the browser keep one.</span>
+              <span>While Spool is running, files you download in Chrome or Edge open here, and the browser's own download popup stays hidden. Hold Alt while clicking to let the browser keep one.</span>
             </div>
             <Switch on={settings.catchDownloads} label="Catch downloads from the browser" onChange={(v) => save({ catchDownloads: v })} />
           </div>

@@ -4,6 +4,10 @@ Each release's notes are taken from its section here by the release workflow.
 
 ## Unreleased
 
+- **One popup per download.** While Spool is running and catching downloads, only Spool's window opens and the browser's own download popup stays hidden. That covers every download in that browser profile, so files the browser keeps (a site you switched off, or Alt-click) are listed on its downloads page (Ctrl+J). It needs the new version of the extension.
+- **A closed Spool stays closed.** When Spool isn't running, the browser downloads as usual and no longer starts Spool. If you quit Spool while its window is still asking, the browser finishes the file.
+- **Closing the window means no.** Closing Spool's window without pressing Start now cancels the download. Before, the browser quietly downloaded the file anyway.
+- **Stuck downloads.** Catching the same file twice, or a file with a stray `%` in its address, no longer leaves a paused copy behind in the browser.
 - **Outdated extension notice.** Spool now always learns which version of the browser extension you have, also when it starts after the browser. So the notice about an outdated copy loaded from a folder no longer goes missing.
 
 ## 1.1.0

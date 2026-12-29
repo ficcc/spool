@@ -3,8 +3,9 @@
 //! relays messages between the extension and the running app's named pipe (Windows) or
 //! Unix domain socket (macOS, Linux).
 //!
-//! It does not start the app just because the browser opened: the app is started (in the
-//! background) only when the extension actually hands over a download or asks to open it.
+//! It does not start the app just because the browser opened or a site started a download: the
+//! app is started (in the background) only when the person asks for it, by choosing Spool for a
+//! download or opening it from the extension.
 //! If the app is quit, the relay waits and reconnects when it runs again.
 
 use crate::ext::pipe_name;
@@ -66,12 +67,17 @@ async fn relay() {
         }
     });
 
-    relay_between(pipe_name(), inbox, to_browser).await;
+    relay_between(pipe_name(), inbox, to_browser, launch_app).await;
 }
 
 /// Passes messages between the browser and the app listening on `name`, until the browser
 /// closes the connection.
-async fn relay_between(name: String, mut inbox: UnboundedReceiver<String>, to_browser: UnboundedSender<String>) {
+async fn relay_between(
+    name: String,
+    mut inbox: UnboundedReceiver<String>,
+    to_browser: UnboundedSender<String>,
+    launch: impl Fn(),
+) {
     let mut pipe: Option<WriteHalf<Conn>> = None;
     let mut queue: Vec<String> = Vec::new();
     // The extension says hello (its version, how it was added) once, often before the app runs.
@@ -90,6 +96,12 @@ async fn relay_between(name: String, mut inbox: UnboundedReceiver<String>, to_br
                 if kind == "hello" {
                     hello = text.clone();
                 }
+                if pipe.is_none() {
+                    pipe = join(&name, &hello, &mut queue, &to_browser, &gone_tx).await;
+                    if pipe.is_some() && kind == "hello" {
+                        continue; // joining has just said it
+                    }
+                }
                 if let Some(w) = pipe.as_mut() {
                     if w.write_all(format!("{text}\n").as_bytes()).await.is_ok() {
                         continue;
@@ -100,11 +112,15 @@ async fn relay_between(name: String, mut inbox: UnboundedReceiver<String>, to_br
                     "hello" | "ping" => {
                         let _ = to_browser.send(json!({ "type": "offline", "requestId": v.get("requestId") }).to_string());
                     }
+                    // A download the browser started by itself never starts Spool: the browser keeps it.
+                    "download" if v["request"]["handover"] == true => {
+                        let _ = to_browser.send(json!({ "type": "started", "requestId": v.get("requestId"), "ok": false, "error": "Spool is not running" }).to_string());
+                    }
                     "download" | "open_app" | "grab" => {
                         queue.push(text);
                         if launched.map_or(true, |t| t.elapsed() > Duration::from_secs(20)) {
                             launched = Some(Instant::now());
-                            launch_app();
+                            launch();
                         }
                     }
                     "cancel" | "remove" | "show" => queue.push(text),
@@ -112,22 +128,7 @@ async fn relay_between(name: String, mut inbox: UnboundedReceiver<String>, to_br
                 }
             }
             _ = tick.tick(), if pipe.is_none() => {
-                if let Some(client) = connect(&name).await {
-                    let (reader, mut writer) = tokio::io::split(client);
-                    let mut first = vec![hello.clone()];
-                    first.append(&mut queue);
-                    let mut ok = true;
-                    for m in first {
-                        if writer.write_all(format!("{m}\n").as_bytes()).await.is_err() {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if ok {
-                        pipe = Some(writer);
-                        spawn_reader(reader, to_browser.clone(), gone_tx.clone());
-                    }
-                }
+                pipe = join(&name, &hello, &mut queue, &to_browser, &gone_tx).await;
             }
             _ = gone.recv() => {
                 // The app quit: tell the extension, and wait for it to come back.
@@ -136,6 +137,24 @@ async fn relay_between(name: String, mut inbox: UnboundedReceiver<String>, to_br
             }
         }
     }
+}
+
+/// Connects to the app if it is running, and passes on the hello and whatever was waiting for it.
+async fn join(
+    name: &str,
+    hello: &str,
+    queue: &mut Vec<String>,
+    to_browser: &UnboundedSender<String>,
+    gone: &UnboundedSender<()>,
+) -> Option<WriteHalf<Conn>> {
+    let (reader, mut writer) = tokio::io::split(connect(name).await?);
+    let mut first = vec![hello.to_string()];
+    first.append(queue);
+    for m in first {
+        writer.write_all(format!("{m}\n").as_bytes()).await.ok()?;
+    }
+    spawn_reader(reader, to_browser.clone(), gone.clone());
+    Some(writer)
 }
 
 fn spawn_reader(
@@ -243,7 +262,7 @@ mod tests {
         let name = test_channel("late");
         let (browser, inbox) = unbounded_channel();
         let (to_browser, mut replies) = unbounded_channel();
-        tokio::spawn(relay_between(name.clone(), inbox, to_browser));
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser, || ()));
 
         browser.send(HELLO.to_string()).unwrap();
         assert!(soon(replies.recv()).await.unwrap().contains("offline"));
@@ -258,7 +277,7 @@ mod tests {
         let name = test_channel("restart");
         let (browser, inbox) = unbounded_channel();
         let (to_browser, mut replies) = unbounded_channel();
-        tokio::spawn(relay_between(name.clone(), inbox, to_browser));
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser, || ()));
 
         let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
         browser.send(HELLO.to_string()).unwrap();
@@ -269,5 +288,61 @@ mod tests {
         let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
         let first = soon(lines.next_line()).await.unwrap().unwrap();
         assert_eq!(version(&first), "9.8.7", "the app was sent {first}");
+    }
+
+    fn download(handover: bool) -> String {
+        json!({ "type": "download", "requestId": "r1", "request": { "url": "http://x/f.bin", "handover": handover } }).to_string()
+    }
+
+    #[tokio::test]
+    async fn caught_download_is_refused_and_does_not_start_a_closed_app() {
+        let name = test_channel("caught");
+        let (browser, inbox) = unbounded_channel();
+        let (to_browser, mut replies) = unbounded_channel();
+        let (launch, mut launched) = unbounded_channel();
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser, move || launch.send(()).unwrap()));
+
+        browser.send(download(true)).unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(2), replies.recv()).await.expect("the download was not refused").unwrap();
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!((&reply["type"], &reply["requestId"], &reply["ok"]), (&json!("started"), &json!("r1"), &json!(false)));
+        assert!(launched.try_recv().is_err(), "the app was started");
+
+        // nor is it kept for later: the browser has the file by then
+        let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
+        soon(lines.next_line()).await.unwrap().unwrap(); // hello
+        assert!(tokio::time::timeout(Duration::from_millis(500), lines.next_line()).await.is_err(), "it was sent later");
+    }
+
+    #[tokio::test]
+    async fn download_the_person_asked_for_starts_a_closed_app() {
+        let name = test_channel("asked");
+        let (browser, inbox) = unbounded_channel();
+        let (to_browser, _replies) = unbounded_channel();
+        let (launch, mut launched) = unbounded_channel();
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser, move || launch.send(()).unwrap()));
+
+        browser.send(download(false)).unwrap();
+        soon(launched.recv()).await.unwrap();
+        let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
+        soon(lines.next_line()).await.unwrap().unwrap(); // hello
+        assert!(soon(lines.next_line()).await.unwrap().unwrap().contains("f.bin"));
+    }
+
+    #[cfg(windows)] // on Windows the listener can exist before anyone connects to it
+    #[tokio::test]
+    async fn running_app_is_never_reported_as_offline() {
+        let name = test_channel("running");
+        let server = tokio::net::windows::named_pipe::ServerOptions::new().create(&name).unwrap();
+        let (browser, inbox) = unbounded_channel();
+        let (to_browser, mut replies) = unbounded_channel();
+        for _ in 0..20 {
+            browser.send(HELLO.to_string()).unwrap();
+        }
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser, || ()));
+        soon(server.connect()).await.unwrap();
+        let mut lines = BufReader::new(server).lines();
+        assert_eq!(version(&soon(lines.next_line()).await.unwrap().unwrap()), "9.8.7");
+        assert!(replies.try_recv().is_err(), "the browser was told the app is offline");
     }
 }

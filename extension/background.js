@@ -555,7 +555,10 @@ function chromeDownload(options) {
 
 const APP_HOST = 'com.streampulse.app';
 let appPort = null;
-let appOnline = false;
+let appOnline = false; // Spool is running and answering, not merely installed
+let appCatch = null; // its "Catch downloads" setting; null until it has said
+let appSkip = []; // the sites it leaves to the browser
+const workerStartedAt = Date.now();
 let appRetryMs = 5000;
 let appRetryTimer = null;
 let appSeq = 0;
@@ -576,9 +579,9 @@ function connectApp() {
   appPort.onDisconnect.addListener(() => {
     void chrome.runtime.lastError;
     appPort = null;
-    appOnline = false;
-    for (const resolve of appPending.values()) resolve(null);
+    for (const { resolve } of appPending.values()) resolve(null);
     appPending.clear();
+    setAppOnline(false);
     scheduleAppRetry();
   });
   // The version, and how this copy was added ("normal" from a store, "development" from a
@@ -601,6 +604,39 @@ function scheduleAppRetry() {
   appRetryMs = Math.min(appRetryMs * 2, 5 * 60 * 1000);
 }
 
+// Spool started answering, or went away. When it goes, everything that was waiting for it to
+// take over a browser download goes back to the browser at once.
+function setAppOnline(online) {
+  const quit = appOnline && !online;
+  appOnline = online;
+  if (!online) appCatch = null;
+  syncBrowserPopup();
+  if (!quit) return;
+  for (const [id, { resolve, handover }] of appPending) {
+    // Only caught downloads: one the person asked for waits while Spool starts.
+    if (!handover) continue;
+    appPending.delete(id);
+    resolve(null);
+  }
+  void giveBackAll();
+}
+
+// One popup per download: while Spool is running and catching, its window is the one, so the
+// browser's own is hidden. The browser offers this for the whole profile only.
+let popupHidden = null; // unknown until set: an earlier run may have left it hidden
+let popupQueue = Promise.resolve();
+function syncBrowserPopup() {
+  popupQueue = popupQueue
+    .then(async () => {
+      const hide = appOnline && appCatch === true;
+      if (hide === popupHidden || !chrome.downloads.setUiOptions) return;
+      popupHidden = null;
+      await chrome.downloads.setUiOptions({ enabled: !hide });
+      popupHidden = hide;
+    })
+    .catch(() => {}); // another extension may be hiding it too; tried again at the next change
+}
+
 function appRequest(msg, timeoutMs = 25000) {
   connectApp();
   if (!appPort) return Promise.resolve(null);
@@ -610,9 +646,12 @@ function appRequest(msg, timeoutMs = 25000) {
       appPending.delete(requestId);
       resolve(null);
     }, timeoutMs);
-    appPending.set(requestId, (res) => {
-      clearTimeout(timer);
-      resolve(res);
+    appPending.set(requestId, {
+      handover: Boolean(msg.request?.handover),
+      resolve: (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
     });
     try {
       appPort.postMessage({ ...msg, requestId });
@@ -666,21 +705,24 @@ function fromAppJob(a) {
 async function onAppMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   if (msg.requestId && appPending.has(msg.requestId)) {
-    appPending.get(msg.requestId)(msg);
+    appPending.get(msg.requestId).resolve(msg);
     appPending.delete(msg.requestId);
   }
   if (msg.type === 'pong') {
-    appOnline = true;
+    setAppOnline(true);
     appRetryMs = 5000;
   } else if (msg.type === 'offline') {
-    // Spool is installed but not running; it starts when a download is handed over.
-    appOnline = false;
+    // Spool is installed but not running; it starts when the person sends it a download.
+    setAppOnline(false);
     appRetryMs = 5000;
   } else if (msg.type === 'settings') {
-    await chrome.storage.local.set({ sp_catch: msg.catchDownloads !== false, sp_skip_sites: msg.skipSites || [] });
+    appCatch = msg.catchDownloads !== false;
+    appSkip = msg.skipSites || [];
+    syncBrowserPopup();
+    await chrome.storage.local.set({ sp_catch: appCatch, sp_skip_sites: appSkip });
   } else if (msg.type === 'jobs' && Array.isArray(msg.jobs)) {
-    appOnline = true;
-    settleHandovers(msg.jobs);
+    if (!appOnline) setAppOnline(true);
+    void settleHandovers(msg.jobs);
     const appJobs = msg.jobs.filter((j) => j.status !== 'cancelled' || Date.now() - (j.startedAt || 0) < 60000).map(fromAppJob);
     jobsWrite = jobsWrite.then(async () => {
       const local = (await loadJobs()).filter((j) => j.engine !== 'app');
@@ -826,6 +868,8 @@ async function startInApp(stream, mode, tabId, extra = {}) {
   const isYouTube = stream.format === 'YOUTUBE';
   const urls = [stream.url, stream.pageUrl];
   if (isYouTube) urls.push('https://www.youtube.com/');
+  const cookies = await cookiesFor(urls);
+  if (extra.handover && !appOnline) return null; // Spool quit meanwhile, and is not started for this
   const res = await appRequest({
     type: 'download',
     request: {
@@ -837,7 +881,7 @@ async function startInApp(stream, mode, tabId, extra = {}) {
       tabId: tabId ?? null,
       audioFormat,
       userAgent: navigator.userAgent,
-      cookies: await cookiesFor(urls),
+      cookies,
       thumbnail: stream.thumbnail || '',
       siteIcon: artwork.siteIcon,
       pagePreview: artwork.pagePreview,
@@ -853,8 +897,49 @@ async function startInApp(stream, mode, tabId, extra = {}) {
 // When a site starts a file download, the browser's copy is paused and the file handed to
 // Spool. The browser's copy is cancelled only once Spool is receiving data; if
 // Spool can't take it, the browser's download carries on. Single-use links are never lost.
+// Only a running Spool catches: when it is closed the browser simply downloads.
 
-const handovers = new Map(); // app job id -> browser download id
+// The browser's paused copies: browser download id -> { jobId, tabId, name, seen }. Kept for the
+// browser session, because the browser may restart this script while Spool's window is open.
+const handovers = new Map();
+const handoversLoaded = chrome.storage.session.get('sp_handovers').then(
+  ({ sp_handovers: kept }) => {
+    for (const [id, h] of kept || []) handovers.set(id, { ...h, seen: false, missingSince: null });
+    if (handovers.size) setTimeout(() => { if (!appOnline) void giveBackAll(); }, 3000);
+  },
+  () => {}
+);
+
+function saveHandovers() {
+  chrome.storage.session.set({ sp_handovers: [...handovers] }).catch(() => {});
+}
+
+function resumeInBrowser(id) {
+  chrome.downloads.resume(id).catch(() => {});
+}
+
+async function giveBackAll() {
+  await handoversLoaded;
+  if (!handovers.size) return;
+  for (const id of handovers.keys()) resumeInBrowser(id);
+  handovers.clear();
+  saveHandovers();
+}
+
+function tellTab(tabId, msg) {
+  if (tabId != null) chrome.tabs.sendMessage(tabId, msg).catch(() => {});
+}
+
+// Whether Spool is running. A download can be what wakes this script, so right after it
+// starts, Spool gets a moment to answer (the browser's copy keeps going meanwhile).
+async function spoolRunning() {
+  connectApp();
+  while (appPort && !(appOnline && appCatch !== null) && Date.now() - workerStartedAt < 1500) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return appOnline;
+}
+
 let skipCatchUntil = 0;
 
 async function catchState() {
@@ -882,57 +967,84 @@ chrome.downloads.onCreated.addListener(async (item) => {
   if (Date.now() < skipCatchUntil) return; // Alt-click: let the browser keep this one
   const url = item.finalUrl || item.url;
   if (!/^https?:/i.test(url) || item.state !== 'in_progress') return;
-  const { on, skip } = await catchState();
-  if (!on || siteSkipped(skip, url, item.referrer)) return;
-  connectApp();
-  if (!appPort) return; // Spool isn't installed: the browser keeps its download
+  // Nothing slow before the pause: a small file is finished in a moment.
+  if (!(await spoolRunning()) || !appCatch || siteSkipped(appSkip, url, item.referrer)) return;
+  let paused = true;
   try {
     await chrome.downloads.pause(item.id);
   } catch {
-    return; // already finished (small files) or not pausable
+    paused = false; // already finished (small files) or not pausable: it stays with the browser
   }
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  const name = (item.filename || '').split(/[\\/]/).pop() || decodeURIComponent((url.split('?')[0].split('/').pop()) || '');
+  const tabId = tab?.id ?? null;
+  let name = (item.filename || '').split(/[\\/]/).pop() || url.split('?')[0].split('/').pop() || '';
+  try {
+    if (!item.filename) name = decodeURIComponent(name);
+  } catch {
+    // a stray % in the address: use it as it is
+  }
+  if (!paused) {
+    if (popupHidden) tellTab(tabId, { type: 'BROWSER_SAVED', name });
+    return;
+  }
+  const size = item.totalBytes > 0 ? item.totalBytes : 0;
   const res = await startInApp(
-    { url, title: '', format: 'OTHER', pageUrl: item.referrer || tab?.url || '', size: item.totalBytes > 0 ? item.totalBytes : 0 },
+    { url, title: '', format: 'OTHER', pageUrl: item.referrer || tab?.url || '', size },
     'video',
-    tab?.id ?? null,
+    tabId,
     { handover: true, fileName: name }
   );
   if (!res) {
-    chrome.downloads.resume(item.id).catch(() => {});
+    resumeInBrowser(item.id);
+    if (appOnline) tellTab(tabId, { type: 'HANDBACK', name });
     return;
   }
-  handovers.set(res.jobId, item.id);
-  if (tab?.id != null) {
-    chrome.tabs.sendMessage(tab.id, { type: 'CAUGHT', jobId: res.jobId, name, size: item.totalBytes > 0 ? item.totalBytes : 0, pending: res.pending }).catch(() => {});
-  }
+  handovers.set(item.id, { jobId: res.jobId, tabId, name, seen: lastAppJobs.has(res.jobId) });
+  saveHandovers();
+  tellTab(tabId, { type: 'CAUGHT', jobId: res.jobId, name, size, pending: res.pending });
 });
 
 // Finish a hand-over once Spool is receiving the file (or give it back to the browser).
-function settleHandovers(appJobs) {
-  for (const [jobId, browserId] of handovers) {
-    const j = appJobs.find((x) => x.id === jobId);
-    const drop = () => handovers.delete(jobId);
-    if (!j) {
-      chrome.downloads.resume(browserId).catch(() => {});
-      drop();
-    } else if ((j.status === 'downloading' && j.downloaded > 0) || j.status === 'done' || j.status === 'scheduled') {
-      chrome.downloads.cancel(browserId).then(() => chrome.downloads.erase({ id: browserId })).catch(() => {});
-      drop();
-    } else if (j.status === 'cancelled') {
-      chrome.downloads.cancel(browserId).then(() => chrome.downloads.erase({ id: browserId })).catch(() => {});
-      drop();
-    } else if (j.status === 'error') {
-      chrome.downloads.resume(browserId).catch(() => {});
-      if (j.tabId != null) {
-        chrome.tabs.sendMessage(j.tabId, { type: 'HANDBACK', name: j.title }).catch(() => {});
+// A download missing from Spool's list is looked at again a moment later: the list may be from
+// just before the hand-over, or Spool may be quitting (then the browser gets its file back).
+let missingTimer = null;
+let latestJobs = [];
+async function settleHandovers(appJobs) {
+  latestJobs = appJobs;
+  await handoversLoaded;
+  clearTimeout(missingTimer);
+  let changed = false;
+  let missing = false;
+  for (const [id, h] of handovers) {
+    const j = appJobs.find((x) => x.id === h.jobId);
+    if (j) h.missingSince = null;
+    else {
+      h.missingSince ??= Date.now();
+      if (Date.now() - h.missingSince < 1000) {
+        missing = true;
+        continue;
       }
-      drop();
     }
+    // On Spool's list and then gone: its window was closed without starting, or it was removed.
+    const declined = j ? j.status === 'cancelled' : h.seen;
+    const taken = j && ((j.status === 'downloading' && j.downloaded > 0) || j.status === 'done' || j.status === 'scheduled');
+    if (taken || declined) {
+      chrome.downloads.cancel(id).then(() => chrome.downloads.erase({ id })).catch(() => {});
+    } else if (!j || j.status === 'error') {
+      resumeInBrowser(id);
+      tellTab(h.tabId, { type: 'HANDBACK', name: h.name });
+    } else {
+      h.seen = true;
+      continue;
+    }
+    handovers.delete(id);
+    changed = true;
   }
+  if (changed) saveHandovers();
+  if (missing) missingTimer = setTimeout(() => { if (appOnline) void settleHandovers(latestJobs); }, 1000);
 }
 
+syncBrowserPopup();
 connectApp();
 
 async function startDownload(stream, opts = {}) {
@@ -1467,6 +1579,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const { skip } = await catchState();
       const next = skip.filter((s) => s !== msg.site);
       if (!msg.on) next.push(msg.site);
+      appSkip = next;
       await chrome.storage.local.set({ sp_skip_sites: next });
       appSend({ type: 'skip_site', host: msg.site, skip: !msg.on });
       sendResponse({ ok: true });

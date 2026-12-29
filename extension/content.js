@@ -664,6 +664,8 @@
       showFlash(`Spool took ${msg.name || 'this download'}${msg.size ? ` (${formatSize(msg.size)})` : ''}${msg.pending ? '. Choose where to save it in its window.' : '.'}`, 6000);
     } else if (msg.type === 'HANDBACK' && isTop) {
       showFlash(`Spool couldn't take ${msg.name || 'this download'}, so the browser is downloading it.`, 6000);
+    } else if (msg.type === 'BROWSER_SAVED' && isTop) {
+      showFlash(`The browser took ${msg.name || 'this download'} itself, before Spool could.`, 6000);
     } else if (msg.type === 'TAB_JOBS') {
       tabJobs = Array.isArray(msg.jobs) ? msg.jobs : [];
       renderOverlay(false);

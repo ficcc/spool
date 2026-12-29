@@ -15,6 +15,9 @@ To keep the person's choices (whether the player button shows, which sites keep 
 **downloads**
 To take over a file download the browser starts and hand it to the Spool app (the browser's copy is cancelled only once the app is receiving the file), and to save plain videos through the browser when the app isn't installed.
 
+**downloads.ui**
+To show one download popup instead of two. While the Spool app is running and catching downloads, its own window shows the download, so the browser's download popup is hidden. It is shown again as soon as the app closes or catching is switched off.
+
 **contextMenus**
 To add "Download with Spool" and "Download audio only with Spool" to the right-click menu on links, videos and audio, and "Download all detected media on this page".
 

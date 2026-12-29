@@ -51,6 +51,7 @@
     "tabs",
     "storage",
     "downloads",
+    "downloads.ui",
     "contextMenus",
     "offscreen",
     "declarativeNetRequestWithHostAccess",

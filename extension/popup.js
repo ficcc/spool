@@ -169,6 +169,8 @@ async function renderApp() {
       sw.disabled = !c.on;
       $('catchHint').textContent = !c.on
         ? 'Catching is switched off in Spool settings'
+        : !c.online
+        ? 'Spool is closed, so the browser downloads files itself'
         : c.siteOn
           ? `Files you download on ${c.site} open in Spool`
           : `The browser keeps its downloads on ${c.site}`;
