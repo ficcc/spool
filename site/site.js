@@ -29,10 +29,10 @@ if (lanes.length) {
 {
   const REL = 'https://github.com/ficcc/spool/releases/latest/download/';
   const OS = {
-    windows: { label: 'Download for Windows', short: 'Windows', file: 'Spool-setup.exe', note: 'Windows 10 and 11 · about 10 MB · free and open source' },
-    mac: { label: 'Download for macOS', short: 'macOS', file: 'Spool.dmg', note: 'macOS 10.15 or later, Apple silicon or Intel · about 17 MB · free and open source' },
-    linux: { label: 'Download for Linux', short: 'Linux .deb', file: 'Spool.deb', note: 'For Debian and Ubuntu · about 15 MB · free and open source' },
-    appimage: { label: 'Download the AppImage', short: 'Linux AppImage', file: 'Spool.AppImage', note: 'Any 64-bit Linux · about 92 MB · free and open source' },
+    windows: { label: 'Download for Windows', short: 'Windows', file: 'Spool-setup.exe', note: 'Windows 10 and 11 · about 14 MB · free and open source' },
+    mac: { label: 'Download for macOS', short: 'macOS', file: 'Spool.dmg', note: 'macOS 10.15 or later, Apple silicon or Intel · about 26 MB · free and open source' },
+    linux: { label: 'Download for Linux', short: 'Linux .deb', file: 'Spool.deb', note: 'For Debian and Ubuntu · about 21 MB · free and open source' },
+    appimage: { label: 'Download the AppImage', short: 'Linux AppImage', file: 'Spool.AppImage', note: 'Any 64-bit Linux · about 95 MB · free and open source' },
   };
   const ua = navigator.userAgent;
   const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
