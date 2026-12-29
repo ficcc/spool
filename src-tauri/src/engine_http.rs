@@ -3,7 +3,7 @@
 //! kept in the job, so Pause (or quitting the app) and Resume carry on from there.
 
 use crate::jobs::{Job, JobManager, Part, Status, Stop, CANCEL, PAUSE, RUN};
-use crate::util::{clean_name, file_name_from_url, format_bytes, unique_path};
+use crate::util::{clean_file_name, file_name_from_url, format_bytes, unique_path};
 use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
@@ -63,7 +63,7 @@ pub fn set_proxy(url: String) {
     *PROXY.lock().unwrap() = url.trim().to_string();
 }
 
-fn proxy_url() -> Option<String> {
+pub(crate) fn proxy_url() -> Option<String> {
     let p = PROXY.lock().unwrap().clone();
     if p.is_empty() { None } else { Some(p) }
 }
@@ -252,7 +252,7 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
     }
     let done_total = Arc::new(AtomicU64::new(parts.iter().map(|p| p.done).sum()));
     let part_done: Arc<Vec<AtomicU64>> = Arc::new(parts.iter().map(|p| AtomicU64::new(p.done)).collect());
-    let limiter = Arc::new(Limiter::new(job.limit_kbps as u64 * 1024));
+    let limiter = Arc::new(Limiter::new(crate::core::effective_download_limit(job.limit_kbps) as u64 * 1024));
 
     // Reporter: progress, speed and the part map, twice a second.
     let reporter = {
@@ -288,7 +288,7 @@ pub async fn download(run: HttpRun, job_id: &str, jobs: Arc<JobManager>, stop: S
                         };
                     }
                 });
-                limiter.set_rate(limit);
+                limiter.set_rate(crate::core::effective_download_limit(limit));
                 if stop.load(Ordering::Relaxed) != RUN {
                     break;
                 }
@@ -423,14 +423,15 @@ async fn fresh(
         run.file_name.clone()
     };
     drop(resp);
-    name = clean_name(&name);
+    name = clean_file_name(&name);
     if !name.contains('.') {
         name.push_str(".bin");
     }
     let final_path = unique_path(&run.dir, &name);
     let part_path = PathBuf::from(format!("{}.sppart", final_path.display()));
 
-    let parts: Vec<Part> = segment_ranges(total, run.connections);
+    // A server that can't send parts gets one connection, so there is one part to show too.
+    let parts: Vec<Part> = segment_ranges(total, if ranged { run.connections } else { 1 });
     let label = final_path.file_name().unwrap().to_string_lossy().to_string();
     let (pp, fp) = (part_path.display().to_string(), final_path.display().to_string());
     jobs.update(job_id, |j| {

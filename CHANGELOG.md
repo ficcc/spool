@@ -2,6 +2,20 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## 1.1.0
+
+Finding, sorting and labelling downloads, speed limits that follow the clock, and a long list of fixes.
+
+- **Search, sort and do things in bulk.** Every list, Torrents included, has a search box and a sort order. Tick several downloads to pause, resume, start, cancel or remove them together. Removing never deletes your files.
+- **Categories and tags.** Choose **Labels…** from a download's menu. Categories appear in the sidebar, tags can be filtered, and search finds both. Files are never moved.
+- **Speed schedule and quiet hours.** In Settings, set weekly times with their own download and upload limits, or pause downloads during them. **Temporary limit** at the top of the window slows everything for 15 minutes, an hour or until you turn it off.
+- **Pause all holds the queue.** Waiting downloads no longer start after Pause all, and Resume all brings back only the downloads that Pause all stopped.
+- **See what each file is.** Downloads show the page's picture or the site's icon, or a mark for their type. For this, the extension now passes on the addresses of the page's preview picture and icon with a download.
+- **File names and types.** Names like `ubuntu-24.04` keep their last part, and a file of unknown type is no longer saved as `.mp4`.
+- **Scheduling.** Scheduled downloads have **Change time**, queued ones have **Start now**, and an empty or past time no longer starts a download at once.
+- **Settings.** Quick changes no longer undo each other, the after-download command keeps every letter and runs as typed, and problems are shown.
+- **Clearer errors and layout.** Actions that fail now say so, missing files and folders are reported, and buttons no longer run off the edge of small windows.
+
 ## 1.0.7
 
 Spool now has a built-in torrent engine, faster downloads, a clearer Grab links window and a tidier interface.

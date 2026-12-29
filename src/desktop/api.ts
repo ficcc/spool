@@ -130,6 +130,11 @@ export interface Job {
   probe: '' | 'probing' | 'ready' | 'failed';
   probeError: string;
   thumbnail: string;
+  /** optional artwork the browser extension saw for the source page */
+  siteIcon: string;
+  pagePreview: string;
+  category: string;
+  tags: string[];
   duration: number;
   resumable: boolean;
   startAt: number | null;
@@ -143,6 +148,8 @@ export interface Job {
   batchLimit: number;
   /** '' | 'ok' | 'mismatch: …' | 'error: …' */
   checksumResult: string;
+  /** how long it has really been downloading, without waits and pauses */
+  activeMs: number;
   torrent: TorrentInfo;
 }
 
@@ -191,6 +198,23 @@ export interface RoutingRule {
   dir: string;
 }
 
+export interface SpeedWindow {
+  id: string;
+  /** 1 = Monday … 7 = Sunday */
+  days: number[];
+  startMinute: number;
+  endMinute: number;
+  downloadKbps: number;
+  uploadKbps: number;
+  pause: boolean;
+  enabled: boolean;
+}
+
+export interface QueueState {
+  manualHeld: boolean;
+  scheduleHeld: boolean;
+}
+
 export interface Settings {
   askBeforeDownload: boolean;
   connections: number;
@@ -229,6 +253,11 @@ export interface Settings {
   torrentMaxPeers: number;
   /** port peers use to reach this computer (1024–65535; 0 = pick a free port) */
   torrentListenPort: number;
+  speedWindows: SpeedWindow[];
+  /** temporary download limit; 0 = none */
+  temporaryLimitKbps: number;
+  /** null while the temporary limit lasts until turned off */
+  temporaryLimitUntil: number | null;
 }
 
 export interface ToolsStatus {
@@ -278,6 +307,8 @@ export interface StartRequest {
   mode?: 'video' | 'audio';
   tabId?: number | null;
   thumbnail?: string;
+  siteIcon?: string;
+  pagePreview?: string;
   confirm?: boolean;
 }
 
@@ -334,8 +365,14 @@ export const api = {
   confirm: (id: string, request: ConfirmRequest) => call<void>('confirm_download', { id, request }),
   pause: (id: string) => call<void>('pause_job', { id }),
   resume: (id: string) => call<void>('resume_job', { id }),
+  pauseAllJobs: () => call<void>('pause_all_jobs'),
+  resumeAllJobs: () => call<void>('resume_all_jobs'),
+  queueState: () => call<QueueState>('queue_state'),
+  setTemporaryLimit: (kbps: number, minutes: number | null) => call<Settings>('start_temporary_limit', { kbps, minutes }),
+  stopTemporaryLimit: () => call<Settings>('stop_temporary_limit'),
   cancel: (id: string) => call<void>('cancel_job', { id }),
   remove: (ids: string[]) => call<void>('remove_jobs', { ids }),
+  setJobLabels: (id: string, category: string, tags: string[]) => call<void>('set_job_labels', { id, category, tags }),
   setLimit: (id: string, on: boolean) => call<void>('set_job_limit', { id, on }),
   showInMain: (id: string) => call<void>('show_in_main', { id }),
   show: (id: string) => call<void>('show_job', { id }),
@@ -368,7 +405,9 @@ export const api = {
   setTorrentTrackers: (id: string, trackers: string[]) => call<void>('torrent_set_trackers', { id, trackers }),
   takeView: () => call<string | null>('take_view'),
   settings: () => call<Settings>('get_settings'),
-  setSettings: (settings: Settings) => call<Settings>('set_settings', { settings }),
+  /** Changes only these settings; every window hears about it through the "settings" event. */
+  patchSettings: (patch: Partial<Settings>) => call<Settings>('patch_settings', { patch }),
+  reschedule: (id: string, startAt: number) => call<void>('reschedule_job', { id, startAt }),
   info: () => call<{ version: string; downloadDir: string }>('app_info'),
   grab: (id: string) => call<GrabSession | null>('get_grab', { id }),
   grabDownload: (id: string, request: { items: string[]; dir: string; atOnce: number }) => call<number>('grab_download', { id, request }),
@@ -382,6 +421,12 @@ export const api = {
   openStore: () => call<void>('open_store_page'),
   extensionInfo: () => call<ExtensionInfo | null>('extension_info'),
 };
+
+/** What went wrong, as the engine said it, or `fallback` when it said nothing readable. */
+export function errorText(e: unknown, fallback: string): string {
+  if (typeof e === 'string' && e) return e;
+  return e instanceof Error && e.message ? e.message : fallback;
+}
 
 /** '' when the proxy can be saved, else a short message for the person. */
 export function proxyProblem(value: string): string {
@@ -468,7 +513,14 @@ export function bytes(b: number): string {
 }
 
 export function speed(bps: number): string {
+  if (!(bps > 0)) return '0 KB/s';
+  if (bps < MB) return `${Math.max(1, Math.round(bps / 1024))} KB/s`;
   return `${(bps / MB).toFixed(1)} MB/s`;
+}
+
+/** The speed limit from Settings: "256 KB/s", "1.5 MB/s". */
+export function limitText(kbps: number): string {
+  return kbps >= 1024 ? `${Number((kbps / 1024).toFixed(1))} MB/s` : `${kbps} KB/s`;
 }
 
 export function duration(sec: number): string {
@@ -488,15 +540,20 @@ export function timeLeft(j: Job): number {
 
 export function clock(ms: number): string {
   const d = new Date(ms);
+  if (!ms || isNaN(d.getTime())) return '—';
   const today = new Date();
-  const tomorrow = new Date(today.getTime() + 86400000);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(today.getDate() + 1);
   const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   if (d.toDateString() === today.toDateString()) return `Today ${t}`;
   if (d.toDateString() === tomorrow.toDateString()) return `Tomorrow ${t}`;
   return `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${t}`;
 }
 
+/** The site a link belongs to, or what the link is when it has none (a magnet link, a file). */
 export function host(url: string): string {
+  if (/^magnet:/i.test(url)) return 'Magnet link';
+  if (/^([a-z]:[\\/]|[\\/]|file:)/i.test(url)) return 'File on this computer';
   try {
     return new URL(url).hostname.replace(/^www\./, '');
   } catch {
@@ -507,25 +564,29 @@ export function host(url: string): string {
 export const RUNNING: Status[] = ['starting', 'downloading', 'saving'];
 export const isRunning = (j: Job) => RUNNING.includes(j.status);
 
+/** The type at the end of a name or address ("report.pdf" → "pdf"), or ''. A version ("24.04") is not one. */
+function typeOf(name: string): string {
+  const m = name.match(/[^./\\]\.([a-z0-9]{1,10})$/i);
+  return m && /[a-z]/i.test(m[1]) ? m[1].toLowerCase() : '';
+}
+
+/** The file type a download has or will have, or '' while nobody knows. */
 export function extOf(j: Job): string {
   const opt = j.options.find((o) => o.id === j.optionId);
   if (opt?.ext) return opt.ext;
-  const f = j.files[0] || '';
-  const m = f.match(/\.([a-z0-9]{2,5})$/i);
-  if (m) return m[1].toLowerCase();
-  if (j.engine === 'torrent') {
-    const t = (j.torrent.name || '').match(/\.([a-z0-9]{2,5})$/i);
-    return t ? t[1].toLowerCase() : '';
-  }
+  const saved = typeOf(j.files[0] || '');
+  if (saved) return saved;
+  if (j.engine === 'torrent') return typeOf(j.torrent.name || '');
   if (j.mode === 'audio') return j.audioFormat || 'mp3';
   // a plain file not finished yet: the type its address ends in (.iso, .zip, .exe)
   if (j.engine === 'http' || j.format === 'OTHER') {
     try {
-      const u = new URL(j.url).pathname.match(/\.([a-z0-9]{2,5})$/i);
-      if (u) return u[1].toLowerCase();
+      const u = typeOf(new URL(j.url).pathname);
+      if (u) return u;
     } catch {
       // not a full address
     }
+    return ['OTHER', 'PAGE', ''].includes(j.format) ? '' : j.format.toLowerCase();
   }
   return 'mp4';
 }
@@ -540,11 +601,18 @@ export function formatLabel(format: string): string {
   return format;
 }
 
+/** The format or quality wording shown on a job's row. */
+export function jobTypeText(j: Job): string {
+  const opt = j.options.find((o) => o.id === j.optionId);
+  return opt ? opt.label : j.mode === 'audio' ? `Audio only · ${(j.audioFormat || 'mp3').toUpperCase()}` : formatLabel(j.format);
+}
+
 export function displayName(j: Job): string {
   if (j.engine === 'torrent') return j.torrent.name || j.files[0] || j.title || 'torrent';
   if (j.files[0]) return j.files[0];
   const name = j.fileName || j.title || host(j.url);
-  return `${name}.${extOf(j)}`;
+  const ext = extOf(j);
+  return ext && !name.toLowerCase().endsWith(`.${ext}`) ? `${name}.${ext}` : name;
 }
 
 export function kindOf(j: Job): 'video' | 'audio' | 'file' {

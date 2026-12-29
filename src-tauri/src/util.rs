@@ -97,6 +97,25 @@ pub fn clean_name(raw: &str) -> String {
     out
 }
 
+/// A file name split at its type: ("disk.7z", "001"), or None when it has none. A type is 1–10
+/// letters and digits; one of digits only counts when it is a numbered part (".001"), so a version
+/// ("ubuntu-24.04") is left whole.
+pub fn split_ext(name: &str) -> Option<(&str, &str)> {
+    let (stem, ext) = name.rsplit_once('.')?;
+    let plain = (1..=10).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric());
+    let version = ext.len() != 3 && ext.chars().all(|c| c.is_ascii_digit());
+    (!stem.is_empty() && plain && !version).then_some((stem, ext))
+}
+
+/// `clean_name` for a whole file name: only the part before the type is shortened, so a long
+/// name never loses its type.
+pub fn clean_file_name(raw: &str) -> String {
+    match split_ext(raw.trim()) {
+        Some((stem, ext)) => format!("{}.{ext}", clean_name(stem)),
+        None => clean_name(raw),
+    }
+}
+
 /// "name.mp4" -> "name (2).mp4" when the name is taken.
 pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
     let candidate = dir.join(file_name);
@@ -118,8 +137,11 @@ pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
 
 pub fn file_name_from_url(url: &str) -> String {
     let path = url.split(['?', '#']).next().unwrap_or("");
+    // an address without a path ("https://example.com") names no file
+    let path = path.split_once("://").map(|(_, rest)| rest.split_once('/').map(|(_, p)| p).unwrap_or("")).unwrap_or(path);
     let last = path.rsplit('/').next().unwrap_or("");
-    let decoded = percent_decode(last);
+    // a "+" is only a space in a query, never in a path ("notepad++.exe")
+    let decoded = percent_decode(&last.replace('+', "%2B"));
     if decoded.is_empty() { "download".into() } else { decoded }
 }
 
@@ -176,12 +198,15 @@ pub fn reveal(path: &Path) {
 /// Opens a file with its usual program, or a folder in the file manager.
 pub fn open_path(path: &Path) {
     #[cfg(windows)]
-    let program = "explorer.exe";
+    {
+        // Always quoted: Explorer takes a comma in an unquoted path as the end of it.
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer.exe").raw_arg(format!("\"{}\"", path.display())).spawn();
+    }
     #[cfg(target_os = "macos")]
-    let program = "open";
+    let _ = std::process::Command::new("open").arg(path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let program = "xdg-open";
-    let _ = std::process::Command::new(program).arg(path).spawn();
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
 /// Opens a web address in the default browser.
@@ -226,7 +251,26 @@ pub fn mark_of_the_web(path: &Path, url: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::percent_decode;
+    use super::{clean_file_name, file_name_from_url, percent_decode};
+
+    #[test]
+    fn long_file_names_keep_their_type() {
+        let long = format!("{}.mp4", "a".repeat(200));
+        let name = clean_file_name(&long);
+        assert!(name.ends_with(".mp4"), "{name}");
+        assert!(name.chars().count() <= 130);
+        assert_eq!(clean_file_name("a:b?.zip"), "a b.zip");
+        assert_eq!(clean_file_name("README"), "README");
+        assert_eq!(clean_file_name("con.txt"), "download.txt");
+    }
+
+    #[test]
+    fn a_plus_in_an_address_path_stays_a_plus() {
+        assert_eq!(file_name_from_url("https://x.test/notepad++.exe?a=1"), "notepad++.exe");
+        assert_eq!(file_name_from_url("https://x.test/a%20b.zip"), "a b.zip");
+        assert_eq!(file_name_from_url("https://example.com"), "download");
+        assert_eq!(file_name_from_url("https://example.com/"), "download");
+    }
 
     #[test]
     fn percent_decoding_survives_bad_input() {

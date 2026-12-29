@@ -137,6 +137,18 @@ section { padding-top: clamp(120px, 14vw, 200px); }
 .pair .show figcaption a { color: var(--muted); }
 .pair .show .wide { grid-column: 1 / -1; }
 
+/* ---- the list, and what else it does: a picture, then short facts under it ---- */
+.news .head { margin-bottom: 48px; }
+.news figure { margin: 0; }
+.news figure img { width: 100%; border-radius: 14px; background: var(--surface); }
+.news figcaption { color: var(--faint); font-size: var(--s-small); margin-top: 14px; }
+.news dl, .two-up { margin: 56px 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px 24px; }
+.two-up { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.news dt, .two-up dt { font: 600 22px/1.25 var(--display); }
+.two-up dt { font-size: var(--s-q); line-height: 1.15; letter-spacing: -0.015em; }
+.news dd, .two-up dd { margin: 10px 0 0; color: var(--muted); max-width: 40ch; }
+.pair .say p + p { margin-top: 14px; }
+
 /* ---- questions ---- */
 .faq dl { margin: 0; display: grid; gap: 56px; }
 .faq .row { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 24px; }
@@ -259,6 +271,7 @@ section { padding-top: clamp(120px, 14vw, 200px); }
   .doc .aside { padding-top: 48px; order: 3; }
   .field { min-height: 0; row-gap: 96px; padding-top: 48px; padding-bottom: 48px; }
   .field p, .field.flip p { grid-column: 1 / span 12; }
+  .news dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .answer { grid-template-columns: minmax(0, 1fr); }
   .answer div { min-height: 0; }
   .answer div:first-child { border-radius: 14px 14px 0 0; }
@@ -274,7 +287,7 @@ section { padding-top: clamp(120px, 14vw, 200px); }
   .choice .q { font-size: 18vw; }
   .choice .two { flex-direction: column; gap: 12px; width: 72%; }
   .choice .two .btn { width: 100%; }
-  .pair .show { grid-template-columns: minmax(0, 1fr); }
+  .pair .show, .news dl, .two-up { grid-template-columns: minmax(0, 1fr); }
   .film-btn { height: 38px; padding: 0 15px 0 12px; gap: 7px; font-size: 15px; }
   .film-btn svg { width: 14px; height: 14px; }
   .film-btn .long { display: none; }

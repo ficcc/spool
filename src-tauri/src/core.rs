@@ -7,9 +7,10 @@ use crate::engine_torrent::{self, TorrentRun};
 use crate::ext::ExtHub;
 use crate::jobs::{new_job_id, now_ms, Cookie, Job, JobManager, Status, TorrentInfo, CANCEL, PAUSE};
 use crate::probe;
+use crate::queue_hold::{QueueHolds, QueueState};
 use crate::settings::{RoutingRule, SettingsStore};
 use crate::tools::Tools;
-use crate::util::{clean_name, file_name_from_url};
+use crate::util::{clean_file_name, clean_name, file_name_from_url, split_ext, NoWindow};
 use reqwest::header::{HeaderMap, HeaderValue, COOKIE, REFERER, USER_AGENT};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,37 @@ pub fn core() -> &'static Arc<Core> {
     CORE.get().expect("core not started")
 }
 
+fn queue_holds() -> &'static Mutex<QueueHolds> {
+    static HOLDS: OnceLock<Mutex<QueueHolds>> = OnceLock::new();
+    HOLDS.get_or_init(|| Mutex::new(QueueHolds::default()))
+}
+
+fn refreshing() -> &'static Mutex<std::collections::HashSet<String>> {
+    static REFRESHING: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    REFRESHING.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+}
+
+fn clear_refresh(id: &str) {
+    refreshing().lock().unwrap().remove(id);
+}
+
+fn last_bandwidth() -> &'static Mutex<Option<crate::bandwidth::EffectiveNow>> {
+    static LAST: OnceLock<Mutex<Option<crate::bandwidth::EffectiveNow>>> = OnceLock::new();
+    LAST.get_or_init(|| Mutex::new(None))
+}
+
+pub fn queue_state() -> QueueState {
+    queue_holds().lock().unwrap().state()
+}
+
+pub fn queue_auto_start_allowed() -> bool {
+    queue_holds().lock().unwrap().auto_start_allowed()
+}
+
+fn emit_queue_state() {
+    let _ = core().app.emit("queue-state", queue_state());
+}
+
 pub fn init(core: Core) -> Arc<Core> {
     let arc = Arc::new(core);
     let _ = CORE.set(arc.clone());
@@ -38,6 +70,22 @@ pub fn init(core: Core) -> Arc<Core> {
 }
 
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36";
+
+/// Artwork URLs come from browser pages: keep them short, image-only and inert.
+fn clean_art_url(value: &str) -> String {
+    let url = value.trim();
+    if url.is_empty() || url.chars().any(char::is_control) {
+        return String::new();
+    }
+    let lower = url.to_ascii_lowercase();
+    if (lower.starts_with("http://") || lower.starts_with("https://")) && url.len() <= 2048 {
+        url.to_string()
+    } else if lower.starts_with("data:image/") && url.len() <= 131_072 {
+        url.to_string()
+    } else {
+        String::new()
+    }
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -53,6 +101,8 @@ pub struct StartRequest {
     pub user_agent: String,
     pub cookies: Vec<Cookie>,
     pub thumbnail: String,
+    pub site_icon: String,
+    pub page_preview: String,
     pub size: u64,
     pub file_name: String,
     /// Handed over from a download the browser had started.
@@ -107,31 +157,20 @@ pub fn host_of(url: &str) -> String {
     host.trim_start_matches("www.").to_string()
 }
 
-/// The destination folder for a download from the first matching routing rule (extension or
-/// source domain), or None when no rule matches. The person can still override it in the
-/// confirm window.
-pub fn route_to(rules: &[RoutingRule], url: &str) -> Option<String> {
-    if rules.is_empty() {
-        return None;
-    }
-    let host = host_of(url);
-    let ext = url
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("")
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_lowercase())
-        .unwrap_or_default();
+/// The destination folder for a download from the first matching routing rule (extension, or the
+/// site it comes from: the link's own or the page it was found on), or None when no rule matches.
+/// The person can still override it in the confirm window.
+pub fn route_to(rules: &[RoutingRule], url: &str, page_url: &str, file_name: &str) -> Option<String> {
+    let hosts = [host_of(url), host_of(page_url)];
+    let from_url = file_name_from_url(url);
+    let exts: Vec<String> = [file_name.trim(), from_url.as_str()].iter().filter_map(|n| split_ext(n)).map(|(_, e)| e.to_lowercase()).collect();
     for r in rules {
-        let pat = r.pattern.trim_start_matches('.');
+        let pat = r.pattern.trim_start_matches('.').to_lowercase();
         let hit = match r.r#match.as_str() {
-            "ext" => !ext.is_empty() && pat.eq_ignore_ascii_case(&ext),
+            "ext" => exts.contains(&pat),
             "domain" => {
-                let pat = pat.to_lowercase();
-                host == pat || host.ends_with(&format!(".{pat}"))
+                let pat = pat.trim_start_matches("www.");
+                hosts.iter().any(|h| *h == pat || h.ends_with(&format!(".{pat}")))
             }
             _ => false,
         };
@@ -183,11 +222,20 @@ fn run_post_hook(command: &str, path: &Path, url: &str) {
     if command.is_empty() {
         return;
     }
-    let mut cmd = if cfg!(windows) {
+    let _ = post_hook_command(command, path, url).spawn();
+}
+
+fn post_hook_command(command: &str, path: &Path, url: &str) -> std::process::Command {
+    #[cfg(windows)]
+    let mut cmd = {
+        // Passed as typed: cmd doesn't understand the \" that quoting it as an argument would add.
+        use std::os::windows::process::CommandExt;
         let mut c = std::process::Command::new("cmd");
-        c.args(["/C", command]);
+        c.raw_arg(format!("/D /S /C \"{command}\""));
         c
-    } else {
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
         let mut c = std::process::Command::new("sh");
         c.args(["-c", command]);
         c
@@ -196,8 +244,9 @@ fn run_post_hook(command: &str, path: &Path, url: &str) {
         .env("DL_URL", url)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-    let _ = cmd.spawn();
+        .stderr(std::process::Stdio::null())
+        .no_window();
+    cmd
 }
 
 /// A link that should download torrent content: a `magnet:` URI, or an address ending in
@@ -328,10 +377,41 @@ pub fn download_dir(c: &Core) -> PathBuf {
 }
 
 fn strip_ext(name: &str) -> String {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && ext.len() <= 5 && ext.chars().all(|c| c.is_ascii_alphanumeric()) => stem.to_string(),
-        _ => name.to_string(),
+    split_ext(name).map(|(stem, _)| stem).unwrap_or(name).to_string()
+}
+
+/// The name typed (or left as it was) in the confirm window, without the type shown beside it.
+/// Anything else after a dot is part of the name ("ubuntu-24.04", "setup-1.0.7").
+fn confirmed_name(typed: &str, ext: &str) -> String {
+    let typed = typed.trim();
+    match typed.rsplit_once('.') {
+        Some((stem, e)) if !stem.is_empty() && !ext.is_empty() && e.eq_ignore_ascii_case(ext) => stem.to_string(),
+        _ => typed.to_string(),
     }
+}
+
+/// The type a plain file is saved as: from the first name that has one (a script's address,
+/// like "get.php", doesn't count), else what is known of the link, else the Content-Type.
+fn file_ext(names: &[&str], mime: &str, format: &str) -> String {
+    let script = |e: &str| matches!(e, "php" | "asp" | "aspx" | "jsp" | "cgi" | "html" | "htm");
+    let found: Vec<String> = names.iter().filter_map(|n| split_ext(n.trim())).map(|(_, e)| e.to_lowercase()).collect();
+    // a known kind of media only takes a short type ("Some.Title" is a name, not a type)
+    let media = !matches!(format, "OTHER" | "PAGE" | "");
+    if let Some(e) = found.iter().find(|e| !script(e) && (!media || e.len() <= 4)) {
+        return e.clone();
+    }
+    if media {
+        return ext_for(format).to_string();
+    }
+    if let Some(e) = crate::grab::ext_from_mime(mime) {
+        return e.to_string();
+    }
+    found.into_iter().next().unwrap_or_else(|| "bin".into())
+}
+
+/// How many downloads outside a batch may start now (0 = "Downloads at once" is Any).
+fn queue_room(running: usize, max: u32) -> usize {
+    if max == 0 { usize::MAX } else { (max as usize).saturating_sub(running) }
 }
 
 /// A new download. It waits in the confirm window (or starts straight away when the person
@@ -410,9 +490,12 @@ pub fn request(req: StartRequest) -> Result<String, String> {
         cookies: req.cookies.clone(),
         handover: req.handover,
         thumbnail: req.thumbnail.clone(),
+        site_icon: clean_art_url(&req.site_icon),
+        page_preview: clean_art_url(&req.page_preview),
         size: if is_torrent { 0 } else { req.size },
         file_name: suggested,
-        dir: route_to(&settings.routing_rules, &req.url).unwrap_or_else(|| download_dir(&c).display().to_string()),
+        ext_hint: split_ext(req.file_name.trim()).map(|(_, e)| e.to_lowercase()).unwrap_or_default(),
+        dir: route_to(&settings.routing_rules, &req.url, &req.page_url, &req.file_name).unwrap_or_else(|| download_dir(&c).display().to_string()),
         options: Vec::new(),
         option_id: String::new(),
         torrent: TorrentInfo { info_hash: known_hash.unwrap_or_default(), ..Default::default() },
@@ -453,7 +536,7 @@ fn enqueue(c: &Arc<Core>, req: &StartRequest, format: String, use_ytdlp: bool) -
     let options = if use_ytdlp {
         Vec::new()
     } else {
-        let ext = if ext.is_empty() { ext_for(&format).to_string() } else { ext };
+        let ext = if ext.is_empty() { file_ext(&[&req.file_name, &file_name_from_url(&req.url)], "", &format) } else { ext };
         vec![crate::jobs::FormatOption { id: "file".into(), label: format!("{} file", ext.to_uppercase()), ext, kind: "file".into(), size: req.size, ..Default::default() }]
     };
     let job = Job {
@@ -473,10 +556,12 @@ fn enqueue(c: &Arc<Core>, req: &StartRequest, format: String, use_ytdlp: bool) -
         user_agent: req.user_agent.clone(),
         cookies: req.cookies.clone(),
         thumbnail: req.thumbnail.clone(),
+        site_icon: clean_art_url(&req.site_icon),
+        page_preview: clean_art_url(&req.page_preview),
         size: req.size,
         file_name,
         dir: if req.dir.trim().is_empty() {
-            route_to(&settings.routing_rules, &req.url).unwrap_or_else(|| download_dir(c).display().to_string())
+            route_to(&settings.routing_rules, &req.url, &req.page_url, &req.file_name).unwrap_or_else(|| download_dir(c).display().to_string())
         } else {
             req.dir.trim().to_string()
         },
@@ -496,6 +581,9 @@ fn enqueue(c: &Arc<Core>, req: &StartRequest, format: String, use_ytdlp: bool) -
 /// `batch_limit` of each batch running at once.
 pub fn pump(c: &Core) {
     use std::collections::HashMap;
+    if !queue_auto_start_allowed() {
+        return;
+    }
     let snap = c.jobs.snapshot();
     let mut batches: HashMap<&str, (usize, u32, Vec<&Job>)> = HashMap::new();
     for j in &snap {
@@ -524,27 +612,41 @@ pub fn pump(c: &Core) {
         }
     }
     // The main queue: downloads not in a batch wait under the global concurrency cap.
-    let max = c.settings.get().max_concurrent;
-    if max > 0 {
-        let running = snap.iter().filter(|j| j.is_running()).count();
-        let room = (max as usize).saturating_sub(running);
-        if room > 0 {
-            let mut waiting: Vec<&Job> = snap.iter().filter(|j| j.batch.is_empty() && j.status == Status::Queued).collect();
-            waiting.sort_by_key(|j| j.started_at);
-            for j in waiting.into_iter().take(room) {
-                start(&j.id);
-            }
-        }
+    // (With the cap switched off, everything still in that line starts.)
+    let running = snap.iter().filter(|j| j.is_running()).count();
+    let room = queue_room(running, c.settings.get().max_concurrent);
+    let mut waiting: Vec<&Job> = snap.iter().filter(|j| j.batch.is_empty() && j.status == Status::Queued).collect();
+    waiting.sort_by_key(|j| j.started_at);
+    for j in waiting.into_iter().take(room) {
+        start(&j.id);
     }
 }
 
 /// "Start now" on a download waiting its turn: it runs straight away, whatever its batch.
 pub fn start_now(id: &str) {
     let c = core();
+    clear_refresh(id);
+    queue_holds().lock().unwrap().user_changed(id);
     if c.jobs.get(id).map(|j| j.status == Status::Queued).unwrap_or(false) {
         c.jobs.update(id, |j| j.force_start = true);
         start(id);
     }
+}
+
+/// Replace only the local organisation labels of an existing download.
+pub fn set_job_labels(id: &str, category: &str, tags: &[String]) -> Result<(), String> {
+    let c = core();
+    let Some(job) = c.jobs.get(id) else {
+        return Err("That download is no longer in the list.".into());
+    };
+    let (category, tags) = crate::labels::normalize_labels(category, tags)?;
+    let existing: Vec<String> = c.jobs.snapshot().into_iter().map(|j| j.category).filter(|c| !c.is_empty()).collect();
+    let category = if category.is_empty() { String::new() } else { crate::labels::canonical_category(&category, &existing) };
+    c.jobs.update(&job.id, |j| {
+        j.category = category;
+        j.tags = tags;
+    });
+    Ok(())
 }
 
 fn headers_for(job: &Job) -> HeaderMap {
@@ -565,6 +667,11 @@ fn headers_for(job: &Job) -> HeaderMap {
         }
     }
     h
+}
+
+/// The name a download came with, as far as its type goes ("x.pdf"), or "".
+fn hinted(job: &Job) -> String {
+    if job.ext_hint.is_empty() { String::new() } else { format!("x.{}", job.ext_hint) }
 }
 
 async fn run_probe(c: &Arc<Core>, id: &str) {
@@ -620,15 +727,12 @@ async fn run_probe(c: &Arc<Core>, id: &str) {
                     j.size = p.size;
                 }
                 j.resumable = p.ranged;
-                let server_name = clean_name(&p.name);
-                if j.file_name.is_empty() || j.handover {
+                let server_name = clean_file_name(&p.name);
+                // the browser already named a handed-over file: only a full name replaces that
+                if j.file_name.is_empty() || (j.handover && split_ext(&server_name).is_some()) {
                     j.file_name = strip_ext(&server_name);
                 }
-                let ext = server_name
-                    .rsplit_once('.')
-                    .map(|(_, e)| e.to_lowercase())
-                    .filter(|e| j.format == "OTHER" || j.handover || e.len() <= 4)
-                    .unwrap_or_else(|| ext_for(&j.format).to_string());
+                let ext = file_ext(&[&server_name, &hinted(j), &file_name_from_url(&j.url)], &p.mime, &j.format);
                 j.options = vec![crate::jobs::FormatOption {
                     id: "file".into(),
                     label: format!("{} file", ext.to_uppercase()),
@@ -643,7 +747,7 @@ async fn run_probe(c: &Arc<Core>, id: &str) {
             Err(e) => c.jobs.update(id, |j| {
                 j.probe = "failed".into();
                 j.probe_error = format!("{e:#}");
-                let ext = ext_for(&j.format).to_string();
+                let ext = file_ext(&[&hinted(j), &file_name_from_url(&j.url)], "", &j.format);
                 j.options = vec![crate::jobs::FormatOption { id: "file".into(), label: "File".into(), ext, kind: "file".into(), ..Default::default() }];
                 j.option_id = "file".into();
             }),
@@ -661,11 +765,12 @@ pub fn confirm(id: &str, req: ConfirmRequest) -> Result<(), String> {
     let only_files = confirm_selection(&engine, &req.only_files)?;
     let limit = if req.limit { c.settings.get().speed_limit_kbps } else { 0 };
     c.jobs.update(id, |j| {
-        if !req.file_name.trim().is_empty() {
-            j.file_name = strip_ext(req.file_name.trim());
-        }
         if !req.option_id.is_empty() {
             j.option_id = req.option_id.clone();
+        }
+        if !req.file_name.trim().is_empty() {
+            let ext = j.options.iter().find(|o| o.id == j.option_id).map(|o| o.ext.clone());
+            j.file_name = confirmed_name(&req.file_name, &ext.unwrap_or_else(|| if j.mode == "audio" { j.audio_format.clone() } else { "mp4".into() }));
         }
         if let Some(opt) = j.options.iter().find(|o| o.id == j.option_id) {
             if opt.kind == "audio" {
@@ -705,6 +810,23 @@ pub fn confirm(id: &str, req: ConfirmRequest) -> Result<(), String> {
             Ok(())
         }
     }
+}
+
+/// "Change time" on a scheduled download: only the time changes, everything else stays as chosen.
+pub fn reschedule(id: &str, start_at: u64) -> Result<(), String> {
+    let c = core();
+    if start_at <= now_ms() {
+        return Err("Pick a time that hasn't passed yet.".into());
+    }
+    if !c.jobs.get(id).map(|j| j.status == Status::Scheduled).unwrap_or(false) {
+        return Err("This download isn't scheduled any more.".into());
+    }
+    c.jobs.update(id, |j| {
+        if j.status == Status::Scheduled {
+            j.start_at = Some(start_at);
+        }
+    });
+    Ok(())
 }
 
 /// Whether a download may start now under the global "Downloads at once" cap.
@@ -754,6 +876,7 @@ pub fn start(id: &str) {
     let id = id.to_string();
     tauri::async_runtime::spawn(async move {
         let jobs = c.jobs.clone();
+        let began = std::time::Instant::now();
         let job = jobs.get(&id).unwrap_or_default();
         let dir = PathBuf::from(&job.dir);
         let proxy = c.settings.get().proxy;
@@ -776,25 +899,30 @@ pub fn start(id: &str) {
                     proxy: proxy.clone(),
                     cookies: job.cookies.clone(),
                     connections: job.connections.max(1),
-                    limit_kbps: job.limit_kbps,
+                    limit_kbps: effective_download_limit(job.limit_kbps),
                     is_youtube: job.format == "YOUTUBE",
                     dir,
                 };
                 engine_ytdlp::download(&run, &c.tools, &id, jobs.clone(), stop.clone()).await.map_err(|e| (e.message, e.needs_update))
             }
         } else {
-            let ext = option.as_ref().map(|o| o.ext.clone()).filter(|e| !e.is_empty()).unwrap_or_else(|| ext_for(&job.format).to_string());
+            let ext = option.as_ref().map(|o| o.ext.clone()).filter(|e| !e.is_empty()).unwrap_or_else(|| file_ext(&[&hinted(&job), &file_name_from_url(&job.url)], "", &job.format));
             let file_name = if job.file_name.is_empty() { String::new() } else { format!("{}.{}", job.file_name, ext) };
             let run = HttpRun { url: job.url.clone(), headers: headers_for(&job), dir, file_name, connections: job.connections.max(1) };
             engine_http::download(run, &id, jobs.clone(), stop.clone()).await.map(|p| vec![p]).map_err(|e| (format!("{e:#}"), false))
         };
 
+        let took = began.elapsed().as_millis() as u64;
+        // (whatever was there when a cancelled or finished one starts again doesn't count)
+        jobs.update(&id, |j| j.active_ms = if job.downloaded > 0 { job.active_ms + took } else { took });
         match result {
             Ok(paths) => {
                 let size: u64 = paths.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
                 let (checksum_result, checksum_mismatch) = verify_checksum(&job.verify_checksum, &paths);
                 let stored = stored_paths(&job.engine, &paths);
                 jobs.update(&id, |j| {
+                    // a torrent's own numbers count only the files that were picked
+                    let size = if j.engine == "torrent" && j.size > 0 { j.size } else { size };
                     j.downloaded = size;
                     j.size = size;
                     j.finished_at = now_ms();
@@ -819,8 +947,8 @@ pub fn start(id: &str) {
                         crate::util::mark_of_the_web(p, &job.url);
                     }
                 }
-                // The person's "after download" hook, if set.
-                if let Some(p) = paths.first() {
+                // The person's "after download" hook, if set (not for a file that failed its check).
+                if let Some(p) = paths.first().filter(|_| !checksum_mismatch) {
                     run_post_hook(&c.settings.get().post_download_command, p, &job.url);
                 }
             }
@@ -851,7 +979,7 @@ pub fn start(id: &str) {
     });
 }
 
-pub fn pause(id: &str) {
+fn pause_signal(id: &str) {
     let c = core();
     if !c.jobs.signal(id, PAUSE) {
         c.jobs.update(id, |j| {
@@ -864,7 +992,13 @@ pub fn pause(id: &str) {
     }
 }
 
-pub fn resume(id: &str) {
+pub fn pause(id: &str) {
+    clear_refresh(id);
+    queue_holds().lock().unwrap().user_changed(id);
+    pause_signal(id);
+}
+
+fn resume_inner(id: &str) {
     if let Some(job) = core().jobs.get(id) {
         if !job.batch.is_empty() && matches!(job.status, Status::Paused | Status::Error | Status::Cancelled) {
             // A grabbed file goes back in its batch's line, so a whole batch resumed at once
@@ -876,16 +1010,123 @@ pub fn resume(id: &str) {
                 j.needs_update = false;
                 j.speed = 0.0;
             });
-            pump(core());
+            if queue_auto_start_allowed() {
+                pump(core());
+            } else {
+                start(id);
+            }
         } else if matches!(job.status, Status::Paused | Status::Error | Status::Cancelled | Status::Scheduled) {
             start(id);
         }
     }
 }
 
+pub fn resume(id: &str) {
+    clear_refresh(id);
+    queue_holds().lock().unwrap().user_changed(id);
+    resume_inner(id);
+}
+
+/// Pause every running job and hold automatic starts. Returns the ids it paused.
+pub fn pause_all_jobs() {
+    let mut in_flight = refreshing().lock().unwrap();
+    let mut running: Vec<String> = core()
+        .jobs
+        .snapshot()
+        .into_iter()
+        .filter(|j| j.is_running())
+        .map(|j| j.id)
+        .collect();
+    running.extend(in_flight.drain());
+    running.sort();
+    running.dedup();
+    queue_holds().lock().unwrap().enter_manual(&running);
+    drop(in_flight);
+    for id in &running {
+        pause_signal(id);
+    }
+    emit_queue_state();
+}
+
+/// Release a manual hold; only jobs that hold paused and are still paused come back.
+pub fn resume_all_jobs() {
+    let ready = queue_holds().lock().unwrap().leave_manual();
+    for id in ready {
+        resume_after_hold(&id);
+    }
+    emit_queue_state();
+}
+
+/// Resume a held id if its pause has settled. If the engine is still stopping, wait for
+/// that to finish; a new hold or a user action in between cancels this automatic resume.
+fn resume_after_hold(id: &str) {
+    let Some(job) = core().jobs.get(id) else { return };
+    if job.status == Status::Paused {
+        resume(id);
+        return;
+    }
+    if !job.is_running() {
+        return;
+    }
+    let id = id.to_string();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if !queue_auto_start_allowed() {
+                return;
+            }
+            let Some(job) = core().jobs.get(&id) else { return };
+            if job.status == Status::Paused {
+                resume(&id);
+                return;
+            }
+            if !job.is_running() {
+                return;
+            }
+        }
+    });
+}
+
+/// Called by the schedule only on the transition into a pause window.
+pub fn enter_schedule_hold() {
+    let mut in_flight = refreshing().lock().unwrap();
+    let mut holds = queue_holds().lock().unwrap();
+    if holds.state().schedule_held {
+        return;
+    }
+    let mut running: Vec<String> = core()
+        .jobs
+        .snapshot()
+        .into_iter()
+        .filter(|j| j.is_running())
+        .map(|j| j.id)
+        .collect();
+    running.extend(in_flight.drain());
+    running.sort();
+    running.dedup();
+    holds.enter_schedule(&running);
+    drop(holds);
+    drop(in_flight);
+    for id in &running {
+        pause_signal(id);
+    }
+    emit_queue_state();
+}
+
+/// Called by the schedule only on the transition out of a pause window.
+pub fn leave_schedule_hold() {
+    let ready = queue_holds().lock().unwrap().leave_schedule();
+    for id in ready {
+        resume_after_hold(&id);
+    }
+    emit_queue_state();
+}
+
 /// Stops a download for good and removes what it had downloaded so far.
 pub fn cancel(id: &str) {
     let c = core();
+    clear_refresh(id);
+    queue_holds().lock().unwrap().user_changed(id);
     // A download that was never started is only a question: drop it and close its window.
     if c.jobs.get(id).map(|j| j.status == Status::Pending).unwrap_or(false) {
         if let Some(job) = c.jobs.get(id) {
@@ -928,6 +1169,13 @@ pub fn cancel(id: &str) {
 
 pub fn remove(ids: &[String]) {
     let c = core();
+    {
+        let mut holds = queue_holds().lock().unwrap();
+        for id in ids {
+            clear_refresh(id);
+            holds.user_changed(id);
+        }
+    }
     for id in ids {
         if let Some(job) = c.jobs.get(id) {
             if job.engine == "torrent" {
@@ -1025,6 +1273,87 @@ pub async fn reprobe(id: &str) {
     run_probe(&c, id).await;
 }
 
+/// The download cap a job should receive right now (including schedule and temporary caps).
+pub fn effective_download_limit(job_limit: u32) -> u32 {
+    let settings = core().settings.get();
+    let effective = crate::bandwidth::current_effective(&settings, now_ms());
+    crate::bandwidth::effective_limit(job_limit, 0, effective.download_kbps, 0)
+}
+
+fn refresh_ytdlp_limits(ids: Vec<String>) {
+    for id in ids {
+        let id = id.clone();
+        tauri::async_runtime::spawn(async move {
+            let running = core().jobs.get(&id).is_some_and(|j| j.engine == "ytdlp" && j.is_running());
+            if !running || !refreshing().lock().unwrap().insert(id.clone()) {
+                return;
+            }
+            pause_signal(&id);
+            for _ in 0..120 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if !refreshing().lock().unwrap().contains(&id) {
+                    return;
+                }
+                let Some(job) = core().jobs.get(&id) else { break };
+                if job.status == Status::Paused {
+                    let mut in_flight = refreshing().lock().unwrap();
+                    if in_flight.remove(&id) {
+                        resume_inner(&id);
+                    }
+                    return;
+                }
+                if !job.is_running() {
+                    break;
+                }
+            }
+            refreshing().lock().unwrap().remove(&id);
+        });
+    }
+}
+
+async fn bandwidth_tick(c: &Arc<Core>) {
+    let now = now_ms();
+    let mut settings = c.settings.get();
+    if crate::bandwidth::temporary_expired(&settings, now) {
+        c.settings.update(|s| {
+            s.temporary_limit_kbps = 0;
+            s.temporary_limit_until = None;
+        });
+        settings = c.settings.get();
+        broadcast_settings(c);
+    }
+    let effective = crate::bandwidth::current_effective(&settings, now);
+    let previous = {
+        let mut last = last_bandwidth().lock().unwrap();
+        let old = *last;
+        *last = Some(effective);
+        old
+    };
+    if previous == Some(effective) {
+        return;
+    }
+    if effective.pause && previous.map_or(true, |p| !p.pause) {
+        enter_schedule_hold();
+    } else if !effective.pause && previous.is_some_and(|p| p.pause) {
+        leave_schedule_hold();
+    }
+    let _ = engine_torrent::sync_settings().await;
+    if let Some(old) = previous {
+        // Entering a pause window pauses running jobs through the hold. A cap change
+        // inside a pause window still has to reach a job the person explicitly started.
+        if !(effective.pause && !old.pause) && old.download_kbps != effective.download_kbps {
+            let ids: Vec<String> = c
+                .jobs
+                .snapshot()
+                .into_iter()
+                .filter(|j| j.engine == "ytdlp" && j.is_running())
+                .map(|j| j.id)
+                .collect();
+            refresh_ytdlp_limits(ids);
+        }
+    }
+}
+
 /// Starts scheduled downloads when their time comes (and ones whose time passed while the app was
 /// off), and the next waiting downloads of a batch as running ones finish.
 pub fn spawn_scheduler(c: Arc<Core>) {
@@ -1032,9 +1361,10 @@ pub fn spawn_scheduler(c: Arc<Core>) {
         let mut tick: u64 = 0;
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
+            bandwidth_tick(&c).await;
             pump(&c);
             tick += 1;
-            if tick % 5 != 0 {
+            if tick % 5 != 0 || !queue_auto_start_allowed() {
                 continue;
             }
             let now = now_ms();
@@ -1074,9 +1404,84 @@ pub fn broadcast_settings(c: &Core) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cap_allows, confirm_selection, is_torrent_link, is_youtube_video, magnet_hash, magnet_name, requested_torrent_hash, route_to, stored_paths, ConfirmRequest};
+    use super::{clean_art_url, confirmed_name, file_ext, queue_room, strip_ext, cap_allows, confirm_selection, is_torrent_link, is_youtube_video, magnet_hash, magnet_name, requested_torrent_hash, route_to, stored_paths, ConfirmRequest};
     use crate::settings::RoutingRule;
     use std::path::PathBuf;
+
+    #[test]
+    fn artwork_urls_are_only_short_http_or_small_image_data() {
+        assert_eq!(clean_art_url(" https://img.example/a.jpg "), "https://img.example/a.jpg");
+        assert_eq!(clean_art_url("data:image/png;base64,AAAA"), "data:image/png;base64,AAAA");
+        assert_eq!(clean_art_url("javascript:alert(1)"), "");
+        assert_eq!(clean_art_url("file:///C:/secret.png"), "");
+        assert_eq!(clean_art_url("https://img.example/a.jpg\nnext"), "");
+        assert_eq!(clean_art_url(&format!("https://x/{}", "a".repeat(3000))), "");
+        assert_eq!(clean_art_url(&format!("data:image/png;base64,{}", "A".repeat(140_000))), "");
+    }
+
+    #[test]
+    fn a_confirmed_name_loses_only_its_own_type() {
+        assert_eq!(confirmed_name("ubuntu-24.04", "iso"), "ubuntu-24.04");
+        assert_eq!(confirmed_name("setup-1.0.7", "exe"), "setup-1.0.7");
+        assert_eq!(confirmed_name("backup.tar", "gz"), "backup.tar");
+        assert_eq!(confirmed_name(" Report v1.2 ", "pdf"), "Report v1.2");
+        // the type typed after the name anyway is not doubled
+        assert_eq!(confirmed_name("report.PDF", "pdf"), "report");
+        assert_eq!(confirmed_name("Tool.AppImage", "appimage"), "Tool");
+        assert_eq!(confirmed_name(".pdf", "pdf"), ".pdf");
+    }
+
+    #[test]
+    fn a_first_name_splits_at_its_real_type() {
+        assert_eq!(strip_ext("data.geojson"), "data");
+        assert_eq!(strip_ext("Tool.AppImage"), "Tool");
+        assert_eq!(strip_ext("disk.7z.001"), "disk.7z");
+        assert_eq!(strip_ext("ubuntu-24.04"), "ubuntu-24.04");
+        assert_eq!(strip_ext("report.pdf"), "report");
+        assert_eq!(strip_ext("README"), "README");
+    }
+
+    #[test]
+    fn a_file_keeps_its_type_when_the_server_does_not_say() {
+        assert_eq!(file_ext(&["report.pdf"], "", "OTHER"), "pdf");
+        // the look failed: the address still tells the type
+        assert_eq!(file_ext(&["", "file.zip"], "", "OTHER"), "zip");
+        // no name has a type: what the server calls it, else a plain .bin (never .mp4)
+        assert_eq!(file_ext(&["download"], "application/zip", "OTHER"), "zip");
+        assert_eq!(file_ext(&["download"], "", "OTHER"), "bin");
+        assert_eq!(file_ext(&["download"], "", "PAGE"), "bin");
+        // a script's address is not the file's type
+        assert_eq!(file_ext(&["get.php"], "application/pdf", "OTHER"), "pdf");
+        assert_eq!(file_ext(&["get.php", "report.docx"], "", "PAGE"), "docx");
+        assert_eq!(file_ext(&["page.html"], "text/html", "PAGE"), "html");
+        // known media keeps its own type
+        assert_eq!(file_ext(&["clip"], "", "MP4"), "mp4");
+        assert_eq!(file_ext(&["A.Holiday"], "", "MP4"), "mp4");
+        assert_eq!(file_ext(&["song"], "", "MP3"), "mp3");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_after_download_command_runs_as_typed() {
+        let dir = std::env::temp_dir().join(format!("spool hook {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("done")).unwrap();
+        let file = dir.join("a file.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let command = format!("move \"%DL_FILE_PATH%\" \"{}\"", dir.join("done").display());
+        let status = super::post_hook_command(&command, &file, "https://x.test/a").status().unwrap();
+        assert!(status.success());
+        assert!(dir.join("done").join("a file.txt").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_line_empties_when_the_limit_is_switched_to_any() {
+        assert_eq!(queue_room(2, 2), 0);
+        assert_eq!(queue_room(1, 4), 3);
+        assert_eq!(queue_room(5, 4), 0);
+        assert!(queue_room(3, 0) > 1000);
+    }
 
     #[test]
     fn youtube_video_addresses() {
@@ -1097,10 +1502,14 @@ mod tests {
             RoutingRule { r#match: "ext".into(), pattern: ".ZIP".into(), dir: "D:/Archives".into() },
             RoutingRule { r#match: "domain".into(), pattern: "example.com".into(), dir: "D:/Example".into() },
         ];
-        assert_eq!(route_to(&rules, "https://x.com/a/file.zip"), Some("D:/Archives".to_string()));
-        assert_eq!(route_to(&rules, "https://sub.example.com/a.pdf"), Some("D:/Example".to_string()));
-        assert_eq!(route_to(&rules, "https://other.com/a.pdf"), None);
-        assert_eq!(route_to(&[], "https://x.com/a.zip"), None);
+        assert_eq!(route_to(&rules, "https://x.com/a/file.zip", "", ""), Some("D:/Archives".to_string()));
+        assert_eq!(route_to(&rules, "https://sub.example.com/a.pdf", "", ""), Some("D:/Example".to_string()));
+        assert_eq!(route_to(&rules, "https://other.com/a.pdf", "", ""), None);
+        assert_eq!(route_to(&[], "https://x.com/a.zip", "", ""), None);
+        // a file kept on another server still comes from the page's site
+        assert_eq!(route_to(&rules, "https://cdn.net/a.pdf", "https://www.example.com/files", ""), Some("D:/Example".to_string()));
+        // the browser's name tells the type when the address doesn't
+        assert_eq!(route_to(&rules, "https://x.com/get?id=1", "", "photos.zip"), Some("D:/Archives".to_string()));
     }
 
     #[test]

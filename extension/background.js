@@ -791,12 +791,38 @@ async function cookiesFor(urls) {
   return [...seen.values()];
 }
 
+// The site's icon and the page's share picture, to show beside a download in the app.
+async function tabArtwork(tabId) {
+  let siteIcon = '';
+  let pagePreview = '';
+  if (tabId != null) {
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      siteIcon = /^(https?:\/\/|data:image\/)/i.test(tab?.favIconUrl || '') ? tab.favIconUrl : '';
+    } catch {
+      // the tab may already be gone
+    }
+    try {
+      // a frozen tab may never answer, and the browser's copy is paused meanwhile: don't wait for it
+      const answer = await Promise.race([
+        chrome.tabs.sendMessage(tabId, { type: 'PAGE_ART' }, { frameId: 0 }),
+        new Promise((r) => setTimeout(r, 400)),
+      ]);
+      if (answer && typeof answer.preview === 'string' && /^https?:\/\//i.test(answer.preview)) pagePreview = answer.preview;
+    } catch {
+      // no content script (for example a browser-owned page) means no page preview
+    }
+  }
+  return { siteIcon, pagePreview };
+}
+
 // Hands a download to the app (with the site's login, so signed-in downloads work).
 // Returns { jobId, pending } or null when the app isn't there.
 async function startInApp(stream, mode, tabId, extra = {}) {
   connectApp();
   if (!appPort) return null;
   const { audioFormat } = await getSettings();
+  const artwork = await tabArtwork(tabId);
   const isYouTube = stream.format === 'YOUTUBE';
   const urls = [stream.url, stream.pageUrl];
   if (isYouTube) urls.push('https://www.youtube.com/');
@@ -813,6 +839,8 @@ async function startInApp(stream, mode, tabId, extra = {}) {
       userAgent: navigator.userAgent,
       cookies: await cookiesFor(urls),
       thumbnail: stream.thumbnail || '',
+      siteIcon: artwork.siteIcon,
+      pagePreview: artwork.pagePreview,
       size: stream.size || 0,
       fileName: extra.fileName || '',
       handover: Boolean(extra.handover),

@@ -155,12 +155,22 @@ pub struct Job {
 
     // what the confirm window decided
     pub file_name: String,
+    /// How long it has really been downloading, without the waits and pauses.
+    pub active_ms: u64,
+    /// The type in the name the download came with ("pdf"), for when the server doesn't tell.
+    pub ext_hint: String,
     pub dir: String,
     pub option_id: String,
     pub options: Vec<FormatOption>,
     pub probe: String, // "" | probing | ready | failed
     pub probe_error: String,
     pub thumbnail: String,
+    /// Optional artwork the browser extension saw for the download's source page.
+    pub site_icon: String,
+    pub page_preview: String,
+    /// Local organisation labels. They never affect files, routing or download state.
+    pub category: String,
+    pub tags: Vec<String>,
     pub duration: f64,
     pub resumable: bool,
     pub start_at: Option<u64>,
@@ -387,5 +397,19 @@ mod tests {
         assert_eq!(sv["seedTimeMs"], 90_000);
         assert_eq!(sv["seedOverride"], true);
         assert_eq!(sv["uploadedBase"], 250);
+    }
+
+    #[test]
+    fn old_jobs_default_artwork_and_labels() {
+        let job: crate::jobs::Job = serde_json::from_str("{}").unwrap();
+        assert_eq!(job.site_icon, "");
+        assert_eq!(job.page_preview, "");
+        assert_eq!(job.category, "");
+        assert!(job.tags.is_empty());
+        let value = serde_json::to_value(&job).unwrap();
+        assert_eq!(value["siteIcon"], "");
+        assert_eq!(value["pagePreview"], "");
+        assert_eq!(value["category"], "");
+        assert_eq!(value["tags"], serde_json::json!([]));
     }
 }

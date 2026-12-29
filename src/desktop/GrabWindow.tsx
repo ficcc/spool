@@ -435,7 +435,18 @@ export function GrabWindow({ id }: { id: string }) {
                             const len = clockLength(i.duration);
                             const extra = i.kind === 'image' ? dims(i) : i.kind === 'video' ? len : '';
                             return (
-                              <tr key={i.id} className={`row ${on ? 'picked' : 'off'}`} onClick={() => toggle(i.id)} title={i.url}>
+                              <tr
+                                key={i.id}
+                                className={`row ${on ? 'picked' : 'off'}`}
+                                tabIndex={0}
+                                onClick={() => toggle(i.id)}
+                                onKeyDown={(e) => {
+                                  if (e.target !== e.currentTarget || (e.key !== ' ' && e.key !== 'Enter')) return;
+                                  e.preventDefault();
+                                  toggle(i.id);
+                                }}
+                                title={i.url}
+                              >
                                 <td className="cb">
                                   <span className={`box ${on ? 'on' : ''}`} role="checkbox" aria-checked={on} aria-label={`Download ${i.name}`}>
                                     {on && <Check />}
@@ -487,7 +498,7 @@ export function GrabWindow({ id }: { id: string }) {
           </div>
 
           <aside className="panel grab-rail">
-            <div className="big">
+            <div className="big num">
               <span className="pct num">
                 {chosen.length} {chosen.length === 1 ? 'file' : 'files'}
               </span>

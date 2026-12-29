@@ -7,7 +7,7 @@ permission below is used; none is asked for "just in case".
 To notice the video, audio and stream files (MP4, HLS, DASH) a page loads, by their content type, so they can be listed for download. Requests are only observed, never blocked or changed.
 
 **tabs**
-To know which tab a found video belongs to, show that tab's title on the download, and bring the right tab forward when the person picks a video in the Spool app.
+To know which tab a found video belongs to, show that tab's title and site icon on the download, and bring the right tab forward when the person picks a video in the Spool app.
 
 **storage**
 To keep the person's choices (whether the player button shows, which sites keep their own downloads) and, in session storage, the list of videos found on open tabs and recent downloads.

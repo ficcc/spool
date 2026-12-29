@@ -1,6 +1,6 @@
 [package]
 name = "streampulse"
-version = "1.0.7"
+version = "1.1.0"
 description = "Spool download manager"
 authors = ["Spool"]
 license = ""
@@ -34,6 +34,7 @@ dirs = "5"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 maxminddb = "0.34"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 librqbit = { version = "=9.1.0", default-features = false, features = ["default-tls"] }
 
 [target.'cfg(windows)'.dependencies]

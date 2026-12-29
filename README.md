@@ -13,7 +13,7 @@
   <a href="https://ficcc.github.io/spool/privacy.html">Privacy</a>
 </p>
 
-![Spool's main window: a list of downloads, with a paused disc image selected and its eight connections stopped at their own points](site/img/main-window.png)
+![Spool's main window: a list of downloads, with a paused disc image selected and its eight parts stopped at their own points](site/img/main-window.png)
 
 ## What it does
 
@@ -23,6 +23,8 @@
 - **Videos and audio from YouTube and 1000+ sites**, through [yt-dlp](https://github.com/yt-dlp/yt-dlp), with the quality list and real sizes before you start. Streams (HLS and DASH) are joined into one MP4 by [ffmpeg](https://ffmpeg.org).
 - **Torrents, built in.** Magnets and `.torrent` files run on an embedded engine with a qBittorrent-style panel: live peers, per-file selection, trackers, recheck/reannounce, seeding limits, UPnP, a stable listening port and speed limits.
 - **Grab links, organised by format.** List every file on a page and pick by category and exact format (JPG, PNG, MP4, PDF, ZIP and more), with counts, sizes and Select all/none per group.
+- **A list you can keep in order.** Search by name, site, folder or tag, sort by date, name or size, and tick several downloads to pause, resume, cancel or remove them together. Give downloads a category and tags; your files stay where they are.
+- **Quiet hours.** Set weekly times when downloads slow down or pause, or limit everything for 15 minutes, an hour or until you turn it off. Pause all and Resume all are in the window and the tray.
 - **Every download gets its own window**: confirm the name, quality, folder and connections, then watch it there or hide it to the tray.
 - **Schedule** a download for later, and start Spool when you sign in so schedules run.
 - **Your login comes along.** Files you can open in the browser download too: the site's cookies go with that one download and are never stored.
@@ -43,7 +45,7 @@ Spool used to be called StreamPulse. Installing Spool removes StreamPulse first 
 
 ## Privacy
 
-Spool has no servers, no accounts and no analytics. It connects only to the sites you download from, and to GitHub to check for and fetch its tools. The extension talks only to the Spool app on the same computer. The [privacy policy](https://ficcc.github.io/spool/privacy.html) lists everything it reads, keeps and sends.
+Spool has no servers, no accounts and no analytics. It connects only to the sites you download from, to GitHub to check for and fetch updates and tools (on a Mac, ffmpeg comes from ffmpeg.martin-riedl.de), and, when you use torrents, to trackers and the people sharing them. The extension talks only to the Spool app on the same computer. The [privacy policy](https://ficcc.github.io/spool/privacy.html) lists everything it reads, keeps and sends.
 
 ## Build it yourself
 

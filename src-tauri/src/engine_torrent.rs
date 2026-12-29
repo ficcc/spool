@@ -22,6 +22,12 @@ use tokio::sync::Mutex;
 
 pub use crate::torrent_map::TorrentDetails;
 
+fn apply_bandwidth_caps(plan: &mut torrent_map::SessionPlan, settings: &Settings) {
+    let (download_kbps, upload_kbps) = crate::bandwidth::torrent_caps(settings, crate::jobs::now_ms());
+    plan.download_bps = (download_kbps > 0).then(|| download_kbps.saturating_mul(1024));
+    plan.upload_bps = (upload_kbps > 0).then(|| upload_kbps.saturating_mul(1024));
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TorrentPreviewFile {
@@ -225,7 +231,8 @@ async fn ensure_engine_locked(default_dir: &Path) -> Result<Arc<Engine>> {
     }
     let settings = crate::core::core().settings.get();
     let result = async {
-        let plan = torrent_map::torrent_session_plan(&settings).map_err(anyhow::Error::msg)?;
+        let mut plan = torrent_map::torrent_session_plan(&settings).map_err(anyhow::Error::msg)?;
+        apply_bandwidth_caps(&mut plan, &settings);
         let requested_port = plan.listen_port;
         let desired_plan = plan.clone();
         let persistence_dir = data_dir().join("torrents").join("session");
@@ -280,7 +287,8 @@ async fn ensure_engine_locked(default_dir: &Path) -> Result<Arc<Engine>> {
 pub(crate) async fn sync_settings() {
     let _lifecycle = LIFECYCLE.lock().await;
     let settings = crate::core::core().settings.get();
-    let Ok(plan) = torrent_map::torrent_session_plan(&settings) else { return };
+    let Ok(mut plan) = torrent_map::torrent_session_plan(&settings) else { return };
+    apply_bandwidth_caps(&mut plan, &settings);
     let Some(engine) = existing_engine().await else { return };
     engine.session.ratelimits.set_download_bps(plan.download_bps.and_then(NonZeroU32::new));
     engine.session.ratelimits.set_upload_bps(plan.upload_bps.and_then(NonZeroU32::new));
@@ -302,7 +310,7 @@ pub(crate) async fn sync_settings() {
         .unwrap_or_else(|| crate::core::download_dir(crate::core::core()));
     let rebuilt = ensure_engine_locked(&dir).await.is_ok();
     RECONFIGURING.store(false, Ordering::SeqCst);
-    if rebuilt {
+    if rebuilt && crate::core::queue_auto_start_allowed() {
         for id in paused {
             crate::core::resume(&id);
         }

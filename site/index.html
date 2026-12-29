@@ -25,6 +25,7 @@
     <nav class="nav" aria-label="Site">
       <a class="brand" href="./"><svg viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="#ff7a33"/><rect x="3" y="2.5" width="9" height="2" rx="1" fill="#000"/><rect x="3" y="11.5" width="9" height="2" rx="1" fill="#000"/><rect x="4.5" y="4" width="6" height="8" fill="#000"/><path d="M4.5 8H10.5" stroke="#ff7a33" stroke-width="1"/><path d="M10.5 6.5C12.5 6.5 13 9 13.2 13.5" fill="none" stroke="#000" stroke-width="1.1" stroke-linecap="round"/></svg>Spool</a>
       <a class="hide-s" href="#how">How it works</a>
+      <a class="hide-s" href="#new">Features</a>
       <a href="extension.html">Extension</a>
       <a href="releases.html">Releases</a>
       <a class="hide-s" href="privacy.html">Privacy</a>
@@ -111,10 +112,38 @@
       <div class="show">
         <figure data-rise><img src="img/confirm-window.png" width="480" height="720" loading="lazy" alt="The window before a download starts: file name, type and size, folder, link, eight connections, and Schedule or Start download." /><figcaption>Before: you decide.</figcaption></figure>
         <figure data-rise><img src="img/download-window.png" width="480" height="720" loading="lazy" alt="The same window while paused at 64%, with eight connection bars stopped at different points." /><figcaption>After: every connection, live.</figcaption></figure>
-        <figure class="wide" data-rise><img src="img/main-window.png" width="1320" height="820" loading="lazy" alt="Spool's main window: a list of downloads, with a paused 5.7 GB Ubuntu disc image selected and its eight connections stopped between 57% and 70%." /><figcaption>And every download in one list, the paused one open on the right.</figcaption></figure>
         <figure class="wide" data-rise><img src="img/player-bar.png" width="960" height="540" loading="lazy" alt="Spool's small bar at the top right of a paused film, with Download, Audio and the number of videos found on the page." /><figcaption>On any page with a video, a small bar offers Download and Audio. Frame from Big Buck Bunny, © Blender Foundation, <a href="https://commons.wikimedia.org/w/index.php?curid=3748497">CC BY 3.0</a>, cropped.</figcaption></figure>
       </div>
     </div>
+  </section>
+  <section class="news wrap" id="new" aria-labelledby="new-h">
+    <h2 class="head" id="new-h">Room for a long list.</h2>
+    <figure data-rise><img src="img/main-window.png" width="1480" height="920" loading="lazy" alt="Spool's main window: categories in the sidebar, a search box, sort and tag choices over the list, and a paused Ubuntu disc image open on the right with its category, tag and eight parts." /><figcaption>Search, sort, categories and tags, with the paused download open on the right.</figcaption></figure>
+    <dl>
+      <div data-rise><dt>Find it</dt><dd>Search by name, site, folder or tag, and sort by date, name or size.</dd></div>
+      <div data-rise><dt>Do it to all of them</dt><dd>Tick several downloads, then pause, resume, cancel or remove them in one go. Pause all and Resume all are in the tray too.</dd></div>
+      <div data-rise><dt>Label it</dt><dd>Give a download a category and tags. Each category gets its place in the sidebar, and your files stay where they are.</dd></div>
+      <div data-rise><dt>See what it is</dt><dd>Rows show the page's picture or the site's icon, or a clear mark for a PDF, an archive, a song or an installer.</dd></div>
+    </dl>
+  </section>
+  <section class="wrap" aria-labelledby="quiet-h">
+    <div class="pair">
+      <div class="say">
+        <h2 class="head" id="quiet-h">Knows when to be quiet.</h2>
+        <p data-rise>Set the hours when Spool slows down or stops, for each day of the week. It goes back to full speed by itself.</p>
+        <p data-rise>Need the connection right now? Limit every download for 15 minutes, for an hour, or until you turn it off.</p>
+      </div>
+      <div class="show">
+        <figure class="wide" data-rise><img src="img/speed-schedule.png" width="720" height="660" loading="lazy" alt="The speed schedule: weekdays from 9 to 5 limited to 2048 KB/s, and Friday to Sunday evenings with downloads paused." /><figcaption>Slower in working hours, paused on weekend evenings.</figcaption></figure>
+      </div>
+    </div>
+  </section>
+  <section class="wrap" aria-labelledby="tor-h">
+    <h2 class="head" id="tor-h">Torrents and whole pages.</h2>
+    <dl class="two-up">
+      <div data-rise><dt>Torrents, built in</dt><dd>Open a magnet link or a .torrent file and pick the files you want. See who you're connected to, and set when sharing stops.</dd></div>
+      <div data-rise><dt>Every file on a page</dt><dd>Grab links lists the files on the page you have open, grouped by type. Tick the ones you want, and Spool downloads them.</dd></div>
+    </dl>
   </section>
   <section class="wrap" aria-labelledby="yt-h">
     <h2 class="head" id="yt-h">Want YouTube too?</h2>
@@ -134,7 +163,7 @@
       <div class="row" data-rise><dt>Which browsers does it work with?</dt><dd>Chrome, Edge and Brave, and Chromium on macOS and Linux. Add the extension from the <a href="https://chromewebstore.google.com/detail/spool/dbfballmknbkpfeikhfgegihmgffhcep">Chrome Web Store</a> in one click; it works in all three. The <a href="extension.html">guide</a> also covers the full version, with YouTube.</dd></div>
       <div class="row" data-rise><dt>Can it get files from 1fichier or Rapidgator?</dt><dd>Yes, the free way: do the wait and the captcha in your browser as usual, and Spool takes the file over when it starts. Those sites' speed limits still apply.</dd></div>
       <div class="row" data-rise><dt>Can it save Netflix or Disney+?</dt><dd>No. Videos protected with DRM can't be saved, by Spool or by anything else that plays by the rules.</dd></div>
-      <div class="row" data-rise><dt>What does Spool send anywhere?</dt><dd>Nothing about you. It talks to the sites you download from, and to GitHub to check for updates. The <a href="privacy.html">privacy policy</a> lists every connection it makes.</dd></div>
+      <div class="row" data-rise><dt>What does Spool send anywhere?</dt><dd>Nothing to us: Spool has no servers. It talks to the sites you download from, to GitHub to check for updates, and, if you add a torrent, to the other people sharing it. The <a href="privacy.html">privacy policy</a> lists every connection it makes.</dd></div>
     </dl>
   </section>
   <section class="choice" aria-labelledby="choice-h">

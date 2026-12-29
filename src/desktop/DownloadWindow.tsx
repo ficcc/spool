@@ -1,16 +1,15 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, bytes, clock, displayName, duration, extOf, host, isRunning, on, speed, timeLeft, type Job, type Settings, type ToolsStatus, type TorrentPreview } from './api';
-import { Check, Lanes, Sparkline } from './parts';
-import { FileTile, Icon } from './icons';
+import { api, bytes, clock, displayName, duration, errorText, extOf, host, isRunning, limitText, on, speed, timeLeft, type Job, type Settings, type ToolsStatus, type TorrentPreview } from './api';
+import { Check, Lanes, Sparkline, Thumb } from './parts';
+import { Icon } from './icons';
 import { TbButton, TitleBar, usePinned } from './TitleBar';
 import { isMac, startAtLogin } from './platform';
 import { TorrentPanel } from './TorrentsView';
+import { LabelChips } from './LabelsDialog';
 
 function Picture({ job, className }: { job: Job; className: string }) {
-  const [broken, setBroken] = useState(false);
-  if (job.thumbnail && !broken) return <img className={className} src={job.thumbnail} alt="" onError={() => setBroken(true)} />;
-  return <FileTile ext={extOf(job)} className={className} big />;
+  return <Thumb job={job} className={className} big />;
 }
 
 function toLocalInput(ms: number) {
@@ -25,6 +24,33 @@ function at(hour: number, dayOffset = 0) {
   d.setHours(hour, 0, 0, 0);
   if (dayOffset === 0 && d.getTime() < Date.now()) d.setDate(d.getDate() + 1);
   return d.getTime();
+}
+
+/** Why a download can't start at this time, or ''. */
+function timeProblem(ms: number): string {
+  if (!isFinite(ms)) return 'Pick a date and a time.';
+  return ms <= Date.now() ? 'That time has already passed. Pick a later one.' : '';
+}
+
+/** Picks when a download starts: a few usual times, or any date and time. */
+function StartTime({ when, setWhen }: { when: string; setWhen: (v: string) => void }) {
+  const ms = new Date(when).getTime();
+  const problem = timeProblem(ms);
+  return (
+    <div className="schedule">
+      <div className="presets">
+        <button className="chip" onClick={() => setWhen(toLocalInput(Date.now() + 3600_000))}>In 1 hour</button>
+        <button className="chip" onClick={() => setWhen(toLocalInput(at(1)))}>Tonight 1:00 AM</button>
+        <button className="chip" onClick={() => setWhen(toLocalInput(at(8, 1)))}>Tomorrow 8:00 AM</button>
+      </div>
+      <div className="input">
+        <input type="datetime-local" aria-label="Start time" value={when} onChange={(e) => setWhen(e.target.value)} />
+      </div>
+      <div className="phase num" role={problem ? 'alert' : undefined}>
+        {problem || `Starts ${clock(ms)}. Spool needs to be running then (it can start ${startAtLogin}, in Settings).`}
+      </div>
+    </div>
+  );
 }
 
 export function DownloadWindow({ id }: { id: string }) {
@@ -51,8 +77,18 @@ export function DownloadWindow({ id }: { id: string }) {
   const [previewTry, setPreviewTry] = useState(0);
   const [selected, setSelected] = useState<number[]>([]);
   const [confirmError, setConfirmError] = useState('');
-  const touched = useRef({ name: false, option: false, dir: false });
+  const touched = useRef({ name: false, option: false, dir: false, connections: false });
   const win = useMemo(() => getCurrentWindow(), []);
+  const [actionError, setActionError] = useState('');
+  const act = (p: Promise<unknown>, fallback = 'That did not work.') => {
+    setActionError('');
+    void p.catch((e) => setActionError(errorText(e, fallback)));
+  };
+  const toggleAsk = (s: Settings) => act(api.patchSettings({ askBeforeDownload: !s.askBeforeDownload }), 'That setting did not save.');
+  const changeConnections = (by: number) => {
+    touched.current.connections = true;
+    setConnections((c) => Math.max(1, Math.min(32, c + by)));
+  };
   const [pinned, togglePinned] = usePinned();
 
   useEffect(() => {
@@ -77,7 +113,7 @@ export function DownloadWindow({ id }: { id: string }) {
     if (!touched.current.name) setName(job.fileName);
     if (!touched.current.option) setOptionId(job.optionId);
     if (!touched.current.dir) setDir(job.dir);
-    setConnections((c) => (c === 16 ? job.connections || 16 : c));
+    if (!touched.current.connections) setConnections(job.connections || 16);
   }, [job]);
 
   useEffect(() => {
@@ -129,9 +165,11 @@ export function DownloadWindow({ id }: { id: string }) {
     if (job?.status === 'error') void win.show();
   }, [job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Optionally close when finished.
+  // Optionally close when finished (not when the window was opened on one that already was).
+  const sawUnfinished = useRef(false);
   useEffect(() => {
-    if (job?.status === 'done' && settings?.closeWindowWhenDone) {
+    if (job && job.status !== 'done') sawUnfinished.current = true;
+    if (job?.status === 'done' && sawUnfinished.current && settings?.closeWindowWhenDone) {
       const t = setTimeout(() => void win.close(), 1500);
       return () => clearTimeout(t);
     }
@@ -194,12 +232,19 @@ export function DownloadWindow({ id }: { id: string }) {
   const opt = job.options.find((o) => o.id === (job.status === 'pending' ? optionId : job.optionId));
   const ext = opt?.ext || extOf(job);
   const site = host(job.pageUrl || job.url);
+  const whenMs = new Date(when).getTime();
+  const problemBox = actionError && (
+    <div className="notebox" role="alert">
+      <b>{actionError}</b>
+    </div>
+  );
 
   const header = (
     <div className="obj">
       <Picture job={job} className="pic" />
       <div style={{ minWidth: 0 }}>
         <div className="nm">{job.status === 'pending' ? job.title || name || site : displayName(job)}</div>
+        {job.status !== 'pending' && <LabelChips job={job} />}
         <div className="sub num">
           {site}
           {job.duration ? ` · ${duration(job.duration)}` : ''}
@@ -213,7 +258,7 @@ export function DownloadWindow({ id }: { id: string }) {
   if (job.engine === 'torrent' && job.status !== 'pending') {
     return frame(
       <div className="win">
-        <TorrentPanel job={job} settings={settings} onSettings={setSettings} />
+        <TorrentPanel job={job} settings={settings} />
       </div>
     );
   }
@@ -330,7 +375,7 @@ export function DownloadWindow({ id }: { id: string }) {
                 style={{ marginTop: 10 }}
                 role="checkbox"
                 aria-checked={settings.askBeforeDownload}
-                onClick={() => void api.setSettings({ ...settings, askBeforeDownload: !settings.askBeforeDownload }).then(setSettings)}
+                onClick={() => toggleAsk(settings)}
               >
                 <span className={`box ${settings.askBeforeDownload ? 'on' : ''}`}>{settings.askBeforeDownload && <Check />}</span>
                 Ask me before every download
@@ -338,6 +383,7 @@ export function DownloadWindow({ id }: { id: string }) {
             )}
           </>
         )}
+        {problemBox}
         {confirmError && (
           <div className="notebox" role="alert">
             {confirmError}
@@ -367,11 +413,15 @@ export function DownloadWindow({ id }: { id: string }) {
     const probing = job.probe === 'probing';
     const needsSetup = job.engine === 'ytdlp' && tools && !tools.ready;
     const start = async (startAt: number | null) => {
+      if (startAt !== null && timeProblem(startAt)) return;
       setBusy(true);
+      setActionError('');
       try {
         await api.confirm(id, { fileName: name.trim(), optionId, dir: dir.trim(), connections, startAt, limit, checksum: checksum.trim() });
         if (startAt) void win.close();
         else if (settings?.hideWindowAfterStart) void win.hide();
+      } catch (e) {
+        setActionError(errorText(e, 'The download could not be started.'));
       } finally {
         setBusy(false);
       }
@@ -384,7 +434,7 @@ export function DownloadWindow({ id }: { id: string }) {
             <b style={{ color: '#fff' }}>Video downloads need a one-time setup</b>
             <div>Spool needs {tools.missing.join(', ')}.</div>
             <div className="buttons">
-              <button className="btn primary" disabled={tools.busy} onClick={() => void api.setupTools().then(() => api.reprobe(id))}>
+              <button className="btn primary" disabled={tools.busy} onClick={() => act(api.setupTools().then(() => api.reprobe(id)))}>
                 {tools.busy ? tools.message : 'Set up now'}
               </button>
             </div>
@@ -393,14 +443,15 @@ export function DownloadWindow({ id }: { id: string }) {
         {job.probe === 'failed' && !needsSetup && (
           // Not being able to list the qualities doesn't stop the download: say so quietly.
           <div className="notebox">
-            <b>Couldn't list the qualities for this page.</b> {job.probeError} Start download still tries, at the best quality.
+            <b>{job.engine === 'ytdlp' ? "Couldn't list the qualities for this page." : "Couldn't check this link."}</b> {job.probeError} Start download still tries
+            {job.engine === 'ytdlp' ? ', at the best quality' : ''}.
             {job.needsUpdate && tools?.updateAvailable && (
               <div className="buttons">
                 <span style={{ color: 'var(--muted)', fontSize: 13 }} className="num">
                   yt-dlp {tools.latestYtdlp} is out, and a newer version often fixes this.
                 </span>
                 <span className="spacer" />
-                <button className="btn primary" disabled={busy} onClick={() => { setBusy(true); void api.updateTools().then(() => api.reprobe(id)).finally(() => setBusy(false)); }}>
+                <button className="btn primary" disabled={busy} onClick={() => { setBusy(true); act(api.updateTools().then(() => api.reprobe(id)).finally(() => setBusy(false)), 'yt-dlp could not be updated.'); }}>
                   {busy ? 'Updating…' : 'Update yt-dlp and look again'}
                 </button>
               </div>
@@ -420,7 +471,7 @@ export function DownloadWindow({ id }: { id: string }) {
                 setName(e.target.value);
               }}
             />
-            <span className="side-txt">.{ext}</span>
+            {ext && <span className="side-txt">.{ext}</span>}
           </div>
         </div>
 
@@ -512,11 +563,11 @@ export function DownloadWindow({ id }: { id: string }) {
           <div>
             <span className="label">Connections</span>
             <div className="stepper num">
-              <button aria-label="Fewer connections" onClick={() => setConnections((c) => Math.max(1, c - 1))}>
+              <button aria-label="Fewer connections" onClick={() => changeConnections(-1)}>
                 −
               </button>
               <span>{connections}</span>
-              <button aria-label="More connections" onClick={() => setConnections((c) => Math.min(32, c + 1))}>
+              <button aria-label="More connections" onClick={() => changeConnections(1)}>
                 +
               </button>
             </div>
@@ -525,7 +576,7 @@ export function DownloadWindow({ id }: { id: string }) {
 
         <button className="checkrow" onClick={() => setLimit((v) => !v)} role="checkbox" aria-checked={limit}>
           <span className={`box ${limit ? 'on' : ''}`}>{limit && <Check />}</span>
-          Limit speed to {settings ? (settings.speedLimitKbps >= 1024 ? `${settings.speedLimitKbps / 1024} MB/s` : `${settings.speedLimitKbps} KB/s`) : ''}
+          Limit speed to {settings ? limitText(settings.speedLimitKbps) : ''}
         </button>
         {settings && (
           <button
@@ -533,28 +584,15 @@ export function DownloadWindow({ id }: { id: string }) {
             style={{ marginTop: 10 }}
             role="checkbox"
             aria-checked={settings.askBeforeDownload}
-            onClick={() => void api.setSettings({ ...settings, askBeforeDownload: !settings.askBeforeDownload }).then(setSettings)}
+            onClick={() => toggleAsk(settings)}
           >
             <span className={`box ${settings.askBeforeDownload ? 'on' : ''}`}>{settings.askBeforeDownload && <Check />}</span>
             Ask me before every download
           </button>
         )}
 
-        {scheduling && (
-          <div className="schedule">
-            <div className="presets">
-              <button className="chip" onClick={() => setWhen(toLocalInput(Date.now() + 3600_000))}>In 1 hour</button>
-              <button className="chip" onClick={() => setWhen(toLocalInput(at(1)))}>Tonight 1:00 AM</button>
-              <button className="chip" onClick={() => setWhen(toLocalInput(at(8, 1)))}>Tomorrow 8:00 AM</button>
-            </div>
-            <div className="input">
-              <input type="datetime-local" aria-label="Start time" value={when} onChange={(e) => setWhen(e.target.value)} />
-            </div>
-            <div className="phase num">
-              Starts {clock(new Date(when).getTime())}. Spool needs to be running then (it can start {startAtLogin}, in Settings).
-            </div>
-          </div>
-        )}
+        {scheduling && <StartTime when={when} setWhen={setWhen} />}
+        {problemBox}
 
         <div className="buttons sticky">
           <button
@@ -572,7 +610,7 @@ export function DownloadWindow({ id }: { id: string }) {
               <button className="btn" onClick={() => setScheduling(false)}>
                 Back
               </button>
-              <button className="btn primary" disabled={busy || needsSetup === true} onClick={() => void start(new Date(when).getTime())}>
+              <button className="btn primary" disabled={busy || needsSetup === true || timeProblem(whenMs) !== ''} onClick={() => void start(whenMs)}>
                 Schedule download
               </button>
             </>
@@ -593,7 +631,8 @@ export function DownloadWindow({ id }: { id: string }) {
 
   // ---------- finished ----------
   if (job.status === 'done') {
-    const took = job.finishedAt && job.startedAt ? (job.finishedAt - job.startedAt) / 1000 : 0;
+    // the time it was really downloading (older entries in the list don't know it)
+    const took = job.activeMs / 1000;
     return frame(
       <div className="win">
         <Picture job={job} className="donehero" />
@@ -630,21 +669,22 @@ export function DownloadWindow({ id }: { id: string }) {
           )}
         </dl>
         {settings && (
-          <button className="checkrow" role="checkbox" aria-checked={settings.closeWindowWhenDone} onClick={() => void api.setSettings({ ...settings, closeWindowWhenDone: !settings.closeWindowWhenDone }).then(setSettings)}>
+          <button className="checkrow" role="checkbox" aria-checked={settings.closeWindowWhenDone} onClick={() => act(api.patchSettings({ closeWindowWhenDone: !settings.closeWindowWhenDone }), 'That setting did not save.')}>
             <span className={`box ${settings.closeWindowWhenDone ? 'on' : ''}`}>{settings.closeWindowWhenDone && <Check />}</span>
             Close this window when a download finishes
           </button>
         )}
+        {problemBox}
         <div className="buttons">
           <button className="btn text" onClick={() => void win.close()}>
             Close
           </button>
           <span className="spacer" />
-          <button className="btn" onClick={() => void api.show(id)}>
+          <button className="btn" onClick={() => act(api.show(id))}>
             <Icon name="folder" />
             Open folder
           </button>
-          <button className="btn primary" onClick={() => void api.open(id)}>
+          <button className="btn primary" onClick={() => act(api.open(id))}>
             {job.mode === 'audio' || job.options.find((o) => o.id === job.optionId)?.kind !== 'file' ? (
               <>
                 <Icon name="play" />
@@ -671,7 +711,39 @@ export function DownloadWindow({ id }: { id: string }) {
           <div style={{ font: '600 18px/24px var(--font-display)' }} className="num">
             Starts {clock(job.startAt || 0)}
           </div>
-          <div className="phase">Spool starts it then, as long as it's running (it can start {startAtLogin}, in Settings).</div>
+          {!scheduling && <div className="phase">Spool starts it then, as long as it's running (it can start {startAtLogin}, in Settings).</div>}
+          {scheduling ? (
+            <>
+              <StartTime when={when} setWhen={setWhen} />
+              <div className="buttons">
+                <button className="btn text" onClick={() => setScheduling(false)}>
+                  Back
+                </button>
+                <span className="spacer" />
+                <button
+                  className="btn"
+                  disabled={busy || timeProblem(whenMs) !== ''}
+                  onClick={() => {
+                    setBusy(true);
+                    act(api.reschedule(id, whenMs).then(() => setScheduling(false)).finally(() => setBusy(false)), 'The time could not be changed.');
+                  }}
+                >
+                  Save time
+                </button>
+              </div>
+            </>
+          ) : (
+            <button
+              className="btn sm"
+              style={{ marginTop: 10 }}
+              onClick={() => {
+                setWhen(toLocalInput(job.startAt || at(1)));
+                setScheduling(true);
+              }}
+            >
+              Change time
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -740,10 +812,13 @@ export function DownloadWindow({ id }: { id: string }) {
                   disabled={busy}
                   onClick={() => {
                     setBusy(true);
-                    void api.updateAndRetry(id).finally(() => {
-                      setBusy(false);
-                      setAskRetry(false);
-                    });
+                    act(
+                      api.updateAndRetry(id).finally(() => {
+                        setBusy(false);
+                        setAskRetry(false);
+                      }),
+                      'yt-dlp could not be updated.'
+                    );
                   }}
                 >
                   {busy ? 'Updating…' : 'Update and retry'}
@@ -776,15 +851,14 @@ export function DownloadWindow({ id }: { id: string }) {
               </div>
               <button
                 onClick={() =>
-                  void api
-                    .updateJobUrl(id, newUrl.trim())
-                    .then(() => {
+                  // (a bad link keeps the editor open, with the reason below)
+                  act(
+                    api.updateJobUrl(id, newUrl.trim()).then(() => {
                       setChangingLink(false);
                       setNewUrl('');
-                    })
-                    .catch(() => {
-                      /* keep the editor open on a bad link */
-                    })
+                    }),
+                    'The link could not be changed.'
+                  )
                 }
               >
                 Save
@@ -810,15 +884,16 @@ export function DownloadWindow({ id }: { id: string }) {
             aria-label="Limit speed"
             onClick={() => {
               setLimit(!limit);
-              void api.setLimit(id, !limit);
+              act(api.setLimit(id, !limit));
             }}
           />
         </div>
       )}
 
+      {problemBox}
       <div className="buttons">
         {job.status !== 'cancelled' && (
-          <button className="btn text danger" onClick={() => void api.cancel(id)}>
+          <button className="btn text danger" onClick={() => act(api.cancel(id))}>
             Cancel
           </button>
         )}
@@ -827,22 +902,27 @@ export function DownloadWindow({ id }: { id: string }) {
           {running ? 'Hide to tray' : 'Close'}
         </button>
         {running && (
-          <button className="btn" onClick={() => void api.pause(id)}>
+          <button className="btn" onClick={() => act(api.pause(id))}>
             Pause
           </button>
         )}
         {job.status === 'paused' && (
-          <button className="btn primary" onClick={() => void api.resume(id)}>
+          <button className="btn primary" onClick={() => act(api.resume(id))}>
             Resume
           </button>
         )}
+        {job.status === 'queued' && (
+          <button className="btn primary" onClick={() => act(api.startNow(id))}>
+            Start now
+          </button>
+        )}
         {job.status === 'scheduled' && (
-          <button className="btn primary" onClick={() => void api.resume(id)}>
+          <button className="btn primary" onClick={() => act(api.resume(id))}>
             Start now
           </button>
         )}
         {(job.status === 'cancelled' || (job.status === 'error' && !(job.needsUpdate && tools?.updateAvailable))) && (
-          <button className="btn primary" onClick={() => void api.resume(id)}>
+          <button className="btn primary" onClick={() => act(api.resume(id))}>
             {job.status === 'cancelled' ? 'Start again' : 'Retry'}
           </button>
         )}

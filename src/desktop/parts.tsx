@@ -1,14 +1,52 @@
 import { useEffect, useRef, useState } from 'react';
 import { extOf, type Job } from './api';
 import { FileTile } from './icons';
+import { chooseArtwork, type ArtSource } from './fileIdentity';
 
 export { Mark } from './icons';
 
-/** The download's picture, or its file type when it has none (or it fails to load). */
-export function Thumb({ job, className = 'thumb' }: { job: Job; className?: string }) {
-  const [broken, setBroken] = useState(false);
-  if (job.thumbnail && !broken) return <img className={className} src={job.thumbnail} alt="" onError={() => setBroken(true)} />;
-  return <FileTile ext={extOf(job)} className="ftype" />;
+/** The download's picture, page preview, site icon or its Spool file mark. */
+export function Thumb({ job, className = 'thumb', big = false }: { job: Job; className?: string; big?: boolean }) {
+  const [failed, setFailed] = useState<Set<ArtSource>>(new Set());
+  const artKey = `${job.id}\n${job.thumbnail}\n${job.pagePreview}\n${job.siteIcon}`;
+  useEffect(() => setFailed(new Set()), [artKey]);
+  const art = chooseArtwork(job, failed);
+  const reject = (source: ArtSource) =>
+    setFailed((prev) => {
+      if (prev.has(source)) return prev;
+      const next = new Set(prev);
+      next.add(source);
+      return next;
+    });
+  if (art.kind === 'image') {
+    return (
+      <img
+        className={className}
+        src={art.src}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => reject(art.source)}
+      />
+    );
+  }
+  if (art.kind === 'site-icon') {
+    return (
+      <div className={`${className} siteart ${big ? 'big' : ''}`}>
+        <img
+          src={art.src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => reject('site-icon')}
+        />
+        {extOf(job) && <span className="markext">{extOf(job).toUpperCase()}</span>}
+      </div>
+    );
+  }
+  return <FileTile ext={extOf(job)} className={className === 'thumb' ? 'ftype' : className} big={big} />;
 }
 
 /** One line per connection, filled as far as that part has got. */

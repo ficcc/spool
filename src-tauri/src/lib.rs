@@ -1,4 +1,5 @@
 pub mod core;
+mod bandwidth;
 mod engine_http;
 mod engine_ytdlp;
 mod geoip;
@@ -8,7 +9,9 @@ pub mod ext;
 mod grab;
 pub mod host;
 mod jobs;
+mod labels;
 mod probe;
+mod queue_hold;
 pub mod register;
 mod settings;
 mod tools;
@@ -183,6 +186,7 @@ pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
     }
     let _ = tray.set_tooltip(Some(&tip));
     let mut items = Vec::new();
+    let manual_held = core::queue_state().manual_held;
     let mut build = || -> tauri::Result<Menu<tauri::Wry>> {
         let menu = Menu::new(app)?;
         if !active.is_empty() {
@@ -193,10 +197,10 @@ pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
                 items.push((item, line.clone()));
             }
             menu.append(&PredefinedMenuItem::separator(app)?)?;
-            if running > 0 {
-                menu.append(&MenuItem::with_id(app, "pauseall", "Pause all", true, None::<&str>)?)?;
-            } else {
+            if manual_held {
                 menu.append(&MenuItem::with_id(app, "resumeall", "Resume all", true, None::<&str>)?)?;
+            } else if running > 0 {
+                menu.append(&MenuItem::with_id(app, "pauseall", "Pause all", true, None::<&str>)?)?;
             }
         }
         if !offer.is_empty() {
@@ -215,15 +219,11 @@ pub fn refresh_tray(app: &AppHandle, all: &[jobs::Job]) {
 }
 
 fn pause_all() {
-    for j in core().jobs.snapshot().iter().filter(|j| j.status.is_running()) {
-        core::pause(&j.id);
-    }
+    core::pause_all_jobs();
 }
 
 fn resume_all() {
-    for j in core().jobs.snapshot().iter().filter(|j| j.status == jobs::Status::Paused) {
-        core::resume(&j.id);
-    }
+    core::resume_all_jobs();
 }
 
 // ---------- commands the windows call ----------
@@ -304,6 +304,54 @@ fn cancel_job(id: String) {
 }
 
 #[tauri::command]
+fn set_job_labels(id: String, category: String, tags: Vec<String>) -> Result<(), String> {
+    core::set_job_labels(&id, &category, &tags)
+}
+
+#[tauri::command]
+fn pause_all_jobs() {
+    core::pause_all_jobs();
+}
+
+#[tauri::command]
+fn resume_all_jobs() {
+    core::resume_all_jobs();
+}
+
+#[tauri::command]
+fn queue_state() -> crate::queue_hold::QueueState {
+    core::queue_state()
+}
+
+#[tauri::command]
+fn start_temporary_limit(kbps: u32, minutes: Option<u32>) -> Result<Settings, String> {
+    if kbps == 0 || kbps > 1_000_000 {
+        return Err("Choose a temporary speed limit between 1 KB/s and 1,000,000 KB/s.".into());
+    }
+    if minutes == Some(0) {
+        return Err("Choose a time longer than zero minutes.".into());
+    }
+    let c = core();
+    let settings = c.settings.update(|s| {
+        s.temporary_limit_kbps = kbps;
+        s.temporary_limit_until = minutes.map(|m| crate::jobs::now_ms() + m as u64 * 60_000);
+    });
+    core::broadcast_settings(c);
+    Ok(settings)
+}
+
+#[tauri::command]
+fn stop_temporary_limit() -> Settings {
+    let c = core();
+    let settings = c.settings.update(|s| {
+        s.temporary_limit_kbps = 0;
+        s.temporary_limit_until = None;
+    });
+    core::broadcast_settings(c);
+    settings
+}
+
+#[tauri::command]
 fn remove_jobs(ids: Vec<String>) {
     core::remove(&ids);
 }
@@ -315,21 +363,34 @@ fn set_job_limit(id: String, on: bool) {
 }
 
 #[tauri::command]
-fn show_job(id: String) {
-    if let Some(job) = core().jobs.get(&id) {
-        match job.paths.first() {
-            Some(p) => util::reveal(std::path::Path::new(p)),
-            None => util::reveal(std::path::Path::new(&job.dir)),
-        }
+fn show_job(id: String) -> Result<(), String> {
+    let job = core().jobs.get(&id).ok_or("That download is no longer in the list.")?;
+    let target = job.paths.first().cloned().unwrap_or(job.dir);
+    let target = std::path::Path::new(&target);
+    // Explorer would open the Documents folder instead of saying the folder isn't there.
+    if !target.exists() && !target.parent().map(|p| p.is_dir()).unwrap_or(false) {
+        return Err(format!("That folder isn't there: {}", target.display()));
     }
+    util::reveal(target);
+    Ok(())
 }
 
 /// Opens the finished file with its usual program (Play / Open).
 #[tauri::command]
-fn open_job_file(id: String) {
-    if let Some(p) = core().jobs.get(&id).and_then(|j| j.paths.first().cloned()) {
-        util::open_path(std::path::Path::new(&p));
+fn open_job_file(id: String) -> Result<(), String> {
+    let path = core().jobs.get(&id).and_then(|j| j.paths.first().cloned()).ok_or("There is no saved file to open.")?;
+    let path = std::path::Path::new(&path);
+    // Explorer would open the Documents folder instead of saying the file is gone.
+    if !path.exists() {
+        return Err(format!("The file was moved or deleted: {}", path.display()));
     }
+    util::open_path(path);
+    Ok(())
+}
+
+#[tauri::command]
+fn reschedule_job(id: String, start_at: u64) -> Result<(), String> {
+    core::reschedule(&id, start_at)
 }
 
 #[tauri::command]
@@ -546,21 +607,21 @@ fn get_settings() -> Settings {
     core().settings.get()
 }
 
+/// Changes only the settings in `patch`, so a window whose copy is out of date can't undo a
+/// change made elsewhere. The windows hear about it before the torrent session is rebuilt (which
+/// can take seconds); the answer comes once that is done.
 #[tauri::command]
-async fn set_settings(settings: Settings) -> Settings {
+async fn patch_settings(patch: Value) -> Result<Settings, String> {
     let c = core();
-    let before = c.settings.get();
-    let saved = c.settings.set(settings);
-    let seeds_turned_off = !before.stop_seeding_after_download && saved.stop_seeding_after_download;
-    let needs_sync = crate::settings::torrent_sync_needed(&before, &saved);
-    if seeds_turned_off {
+    let (before, saved) = c.settings.patch(&patch)?;
+    core::broadcast_settings(c);
+    if !before.stop_seeding_after_download && saved.stop_seeding_after_download {
         engine_torrent::stop_all_seeding(&c.jobs).await;
     }
-    if needs_sync {
+    if crate::settings::torrent_sync_needed(&before, &saved) {
         engine_torrent::sync_settings().await;
     }
-    core::broadcast_settings(c);
-    saved
+    Ok(c.settings.get())
 }
 
 #[tauri::command]
@@ -790,13 +851,20 @@ pub fn run() {
     torrent_recheck, torrent_reannounce, torrent_set_trackers, torrent_preview,
     remove_torrent_with_files, torrent_export,
             get_settings,
-            set_settings,
+            patch_settings,
+            reschedule_job,
             show_in_main,
             app_info,
             get_grab,
             grab_download,
             grab_tab,
             start_now,
+            set_job_labels,
+            pause_all_jobs,
+            resume_all_jobs,
+            queue_state,
+            start_temporary_limit,
+            stop_temporary_limit,
             app_update_status,
             check_app_update,
             install_app_update,

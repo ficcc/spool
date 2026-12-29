@@ -51,6 +51,9 @@ jobs:
           npm ci
           npm run build
 
+      - name: Test the screens
+        run: npm test
+
       - name: cargo check
         working-directory: src-tauri
         run: cargo check --locked --all-targets

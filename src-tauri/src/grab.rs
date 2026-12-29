@@ -6,7 +6,7 @@
 use crate::core::{self, core, host_of, StartRequest};
 use crate::engine_http;
 use crate::jobs::{now_ms, Cookie};
-use crate::util::{clean_name, NoWindow};
+use crate::util::{clean_file_name, NoWindow};
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, COOKIE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -218,10 +218,7 @@ fn kind_of_mime(mime: &str) -> Option<&'static str> {
 }
 
 fn ext_of_name(name: &str) -> String {
-    match name.rsplit_once('.') {
-        Some((stem, e)) if !stem.is_empty() && (1..=10).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()) => e.to_lowercase(),
-        _ => String::new(),
-    }
+    crate::util::split_ext(name).map(|(_, e)| e.to_lowercase()).unwrap_or_default()
 }
 
 fn is_page(mime: &str) -> bool {
@@ -299,7 +296,7 @@ pub fn open(req: GrabRequest) -> Result<String, String> {
             if i.kind.is_empty() {
                 i.kind = kind_of_ext(&i.ext).into();
             }
-            i.name = clean_name(&i.name);
+            i.name = clean_file_name(&i.name);
             i.state = "checking".into();
             i.picture_state.clear();
             i.picture.clear();
@@ -387,7 +384,7 @@ async fn check(id: &str, item: GrabItem, ua: &str, cookies: &[Cookie], page: &st
             }
             out.size = p.size;
             out.mime = p.mime.clone();
-            let server_name = clean_name(&p.name);
+            let server_name = clean_file_name(&p.name);
             let server_ext = ext_of_name(&server_name);
             // the server's own name wins when the address didn't say what the file is
             let better = item.check_type || item.ext.is_empty() || (server_ext != item.ext && kind_of_ext(&server_ext) != "other");
@@ -438,7 +435,7 @@ async fn check(id: &str, item: GrabItem, ua: &str, cookies: &[Cookie], page: &st
     Some(out)
 }
 
-fn ext_from_mime(mime: &str) -> Option<&'static str> {
+pub(crate) fn ext_from_mime(mime: &str) -> Option<&'static str> {
     Some(match mime {
         "application/pdf" => "pdf",
         "application/zip" | "application/x-zip-compressed" => "zip",
@@ -452,6 +449,18 @@ fn ext_from_mime(mime: &str) -> Option<&'static str> {
         "text/plain" => "txt",
         "text/csv" => "csv",
         "application/json" => "json",
+        "application/vnd.rar" | "application/x-rar-compressed" => "rar",
+        "application/x-7z-compressed" => "7z",
+        "application/gzip" => "gz",
+        "application/x-tar" => "tar",
+        "application/epub+zip" => "epub",
+        "application/msword" => "doc",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        "application/x-msdownload" | "application/vnd.microsoft.portable-executable" => "exe",
+        "application/x-msi" => "msi",
+        "application/vnd.android.package-archive" => "apk",
         _ => return None,
     })
 }
@@ -871,6 +880,15 @@ mod tests {
         assert_eq!(kind_of_mime("text/html"), None);
         assert_eq!(format_for("m3u8"), "HLS");
         assert_eq!(format_for("pdf"), "OTHER");
+    }
+
+    #[test]
+    fn a_version_at_the_end_of_a_name_is_not_its_type() {
+        assert_eq!(super::ext_of_name("ubuntu-24.04"), "");
+        assert_eq!(super::ext_of_name("release-2.10"), "");
+        assert_eq!(super::ext_of_name("a.geojson"), "geojson");
+        assert_eq!(super::ext_of_name("x.7Z"), "7z");
+        assert_eq!(super::ext_of_name("disk.7z.001"), "001");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { api, isRunning, type Job } from './api';
+import { api, errorText, isRunning, type Job } from './api';
 
 /** One row's menu: opened at the pointer (right-click) or from the More actions button. */
 export function JobMenu({
@@ -9,6 +9,7 @@ export function JobMenu({
   close,
   onError,
   onEditTrackers,
+  onEditLabels,
   onConfirmDelete,
 }: {
   job: Job;
@@ -17,6 +18,7 @@ export function JobMenu({
   close: () => void;
   onError: (message: string) => void;
   onEditTrackers: (job: Job) => void;
+  onEditLabels: (job: Job) => void;
   onConfirmDelete: (job: Job) => void;
 }) {
   useEffect(() => {
@@ -30,6 +32,7 @@ export function JobMenu({
   const item = (label: string, run: () => void, opts?: { danger?: boolean; disabled?: boolean }) => (
     <button
       key={label}
+      role="menuitem"
       className={`menuitem ${opts?.danger ? 'danger' : ''}`}
       disabled={opts?.disabled}
       onClick={(e) => {
@@ -43,7 +46,8 @@ export function JobMenu({
     </button>
   );
 
-  const fail = (fallback: string) => (e: unknown) => onError(typeof e === 'string' ? e : fallback);
+  const fail = (fallback: string) => (e: unknown) => onError(errorText(e, fallback));
+  const copy = (text: string) => void navigator.clipboard.writeText(text).catch(fail('That could not be copied.'));
   const hash = job.torrent.infoHash || job.torrent.gid;
   const items: React.ReactNode[] = [];
   const ref = useRef<HTMLDivElement>(null);
@@ -65,37 +69,40 @@ export function JobMenu({
   }, [x, y]);
 
   if (job.engine !== 'torrent') {
-    items.push(item('Open its window', () => void api.openWindow(job.id)));
-    if (job.status === 'done') items.push(item('Show in folder', () => void api.show(job.id)));
-    items.push(item('Copy link', () => void navigator.clipboard?.writeText(job.url)));
-    if (job.pageUrl) items.push(item('Copy page address', () => void navigator.clipboard?.writeText(job.pageUrl)));
-    if (job.status === 'queued') items.push(item('Take out of the line (pause)', () => void api.pause(job.id)));
-    if (job.status !== 'done' && job.status !== 'cancelled') items.push(item('Cancel download', () => void api.cancel(job.id), { danger: true }));
+    items.push(item('Open its window', () => void api.openWindow(job.id).catch(fail('Its window could not be opened.'))));
+    if (job.status !== 'pending') items.push(item('Labels…', () => onEditLabels(job)));
+    if (job.status === 'done') items.push(item('Show in folder', () => void api.show(job.id).catch(fail('The folder could not be opened.'))));
+    if (job.status === 'scheduled') items.push(item('Start now', () => void api.resume(job.id).catch(fail('It could not be started.'))));
+    items.push(item('Copy link', () => copy(job.url)));
+    if (job.pageUrl) items.push(item('Copy page address', () => copy(job.pageUrl)));
+    if (job.status === 'queued') items.push(item('Take out of the line (pause)', () => void api.pause(job.id).catch(fail('It could not be paused.'))));
+    if (job.status !== 'done' && job.status !== 'cancelled') items.push(item('Cancel download', () => void api.cancel(job.id).catch(fail('It could not be cancelled.')), { danger: true }));
     items.push(
       job.status === 'done'
-        ? item('Remove from list (keeps the file)', () => void api.remove([job.id]))
-        : item('Remove from list', () => void api.remove([job.id]), { danger: true }),
+        ? item('Remove from list (keeps the file)', () => void api.remove([job.id]).catch(fail('It could not be removed.')))
+        : item('Remove from list', () => void api.remove([job.id]).catch(fail('It could not be removed.')), { danger: true }),
     );
   } else if (job.status === 'pending') {
-    items.push(item('Open its window', () => void api.openWindow(job.id)));
-    items.push(item('Copy link', () => void navigator.clipboard?.writeText(job.url)));
-    if (hash) items.push(item('Copy info hash', () => void navigator.clipboard?.writeText(hash)));
-    items.push(item('Cancel download', () => void api.cancel(job.id), { danger: true }));
-    items.push(item('Remove from list', () => void api.remove([job.id]), { danger: true }));
+    items.push(item('Open its window', () => void api.openWindow(job.id).catch(fail('Its window could not be opened.'))));
+    items.push(item('Copy link', () => copy(job.url)));
+    if (hash) items.push(item('Copy info hash', () => copy(hash)));
+    items.push(item('Cancel download', () => void api.cancel(job.id).catch(fail('It could not be cancelled.')), { danger: true }));
+    items.push(item('Remove from list', () => void api.remove([job.id]).catch(fail('It could not be removed.')), { danger: true }));
   } else {
-    items.push(item('Open its window', () => void api.openWindow(job.id)));
-    if (isRunning(job)) items.push(item('Pause', () => void api.pause(job.id)));
-    else if (job.status === 'paused') items.push(item('Resume', () => void api.resume(job.id)));
-    else if (job.status === 'error' || job.status === 'cancelled') items.push(item('Retry', () => void api.resume(job.id)));
-    if (job.status === 'queued') items.push(item('Force Start', () => void api.startNow(job.id)));
+    items.push(item('Open its window', () => void api.openWindow(job.id).catch(fail('Its window could not be opened.'))));
+    items.push(item('Labels…', () => onEditLabels(job)));
+    if (isRunning(job)) items.push(item('Pause', () => void api.pause(job.id).catch(fail('It could not be paused.'))));
+    else if (job.status === 'paused') items.push(item('Resume', () => void api.resume(job.id).catch(fail('It could not be started.'))));
+    else if (job.status === 'error' || job.status === 'cancelled') items.push(item('Retry', () => void api.resume(job.id).catch(fail('It could not be started.'))));
+    if (job.status === 'queued') items.push(item('Force Start', () => void api.startNow(job.id).catch(fail('It could not be started.'))));
     items.push(
       item('Edit trackers…', () => onEditTrackers(job), {
         disabled: isRunning(job) || job.torrent.fetchingMetadata || job.phase === 'Checking…',
       }),
     );
-    items.push(item('Open destination folder', () => void api.show(job.id)));
-    items.push(item('Copy link', () => void navigator.clipboard?.writeText(job.url)));
-    if (hash) items.push(item('Copy info hash', () => void navigator.clipboard?.writeText(hash)));
+    items.push(item('Open destination folder', () => void api.show(job.id).catch(fail('The folder could not be opened.'))));
+    items.push(item('Copy link', () => copy(job.url)));
+    if (hash) items.push(item('Copy info hash', () => copy(hash)));
     if (hash && !job.torrent.fetchingMetadata) {
       items.push(item('Export .torrent…', () => void api.torrentExport(job.id).catch(fail('The .torrent could not be saved.'))));
     }
@@ -109,11 +116,11 @@ export function JobMenu({
     if (job.status === 'done' && job.torrent.seeding) {
       items.push(item('Force reannounce', () => void api.torrentReannounce(job.id).catch(fail('Could not re-announce.'))));
     }
-    if (job.status !== 'done' && job.status !== 'cancelled') items.push(item('Cancel download', () => void api.cancel(job.id), { danger: true }));
+    if (job.status !== 'done' && job.status !== 'cancelled') items.push(item('Cancel download', () => void api.cancel(job.id).catch(fail('It could not be cancelled.')), { danger: true }));
     items.push(
       job.status === 'done'
-        ? item('Remove from list (keeps the file)', () => void api.remove([job.id]))
-        : item('Remove (keeps files)', () => void api.remove([job.id]), { danger: true }),
+        ? item('Remove from list (keeps the file)', () => void api.remove([job.id]).catch(fail('It could not be removed.')))
+        : item('Remove (keeps files)', () => void api.remove([job.id]).catch(fail('It could not be removed.')), { danger: true }),
     );
     if (hash) items.push(item('Remove and delete files…', () => onConfirmDelete(job), { danger: true }));
   }

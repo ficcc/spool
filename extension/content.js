@@ -685,6 +685,14 @@
       scanMediaElements();
       renderOverlay(true);
       sendResponse({ ok: true });
+    } else if (msg.type === 'PAGE_ART' && isTop) {
+      let preview = '';
+      try {
+        preview = pageThumb(null);
+      } catch {
+        // a page without a share picture simply has no preview
+      }
+      sendResponse({ preview });
     }
   });
 

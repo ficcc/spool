@@ -1,6 +1,7 @@
 //! The person's choices, saved in settings.json in the data folder (see util::data_dir).
 
 use crate::util::data_dir;
+use crate::bandwidth::SpeedWindow;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -64,6 +65,12 @@ pub struct Settings {
     /// A shell command run after each finished download, with DL_FILE_PATH and DL_URL in its
     /// environment (empty = nothing). Windows runs it with `cmd /C`, elsewhere `sh -c`.
     pub post_download_command: String,
+    /// Weekly local-time speed/pause windows.
+    pub speed_windows: Vec<SpeedWindow>,
+    /// Temporary download cap; 0 = none.
+    pub temporary_limit_kbps: u32,
+    /// None while the temporary cap lasts until turned off.
+    pub temporary_limit_until: Option<u64>,
 }
 
 /// One auto-routing rule: files whose extension or source domain matches go to `dir`.
@@ -107,6 +114,9 @@ impl Default for Settings {
             skipped_ytdlp_version: String::new(),
             routing_rules: vec![],
             post_download_command: String::new(),
+            speed_windows: vec![],
+            temporary_limit_kbps: 0,
+            temporary_limit_until: None,
         }
     }
 }
@@ -125,12 +135,27 @@ impl Settings {
         if self.torrent_listen_port != 0 && self.torrent_listen_port < 1024 {
             self.torrent_listen_port = 0;
         }
+        self.temporary_limit_kbps = self.temporary_limit_kbps.min(1_000_000);
         self.torrent_blocklist_url = self.torrent_blocklist_url.trim().to_string();
         self
     }
 }
 
+/// `current` with only the settings named in `patch` changed (their names as the windows see them).
+fn merged(current: &Settings, patch: &serde_json::Value) -> Result<Settings, String> {
+    let mut all = serde_json::to_value(current).map_err(|e| e.to_string())?;
+    let (Some(all_map), Some(changes)) = (all.as_object_mut(), patch.as_object()) else {
+        return Err("Those settings could not be read.".into());
+    };
+    for (k, v) in changes {
+        all_map.insert(k.clone(), v.clone());
+    }
+    serde_json::from_value(all).map_err(|e| format!("That setting could not be saved: {e}"))
+}
+
 pub struct SettingsStore {
+    /// One change at a time, so two quick ones never undo each other.
+    change: Mutex<()>,
     path: PathBuf,
     inner: Mutex<Settings>,
 }
@@ -139,9 +164,10 @@ impl SettingsStore {
     pub fn load() -> Self {
         let path = data_dir().join("settings.json");
         let mut inner: Settings = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        inner = inner.sanitize_torrent_fields();
         inner.connections = clamp_connections(inner.connections);
         crate::engine_http::set_proxy(inner.proxy.clone());
-        SettingsStore { path, inner: Mutex::new(inner) }
+        SettingsStore { change: Mutex::new(()), path, inner: Mutex::new(inner) }
     }
 
     pub fn get(&self) -> Settings {
@@ -184,7 +210,17 @@ impl SettingsStore {
         next
     }
 
+    /// Changes only the settings in `patch`; returns the settings before and after.
+    pub fn patch(&self, patch: &serde_json::Value) -> Result<(Settings, Settings), String> {
+        let _change = self.change.lock().unwrap();
+        let before = self.get();
+        let next = merged(&before, patch)?;
+        crate::bandwidth::validate_windows(&next.speed_windows)?;
+        Ok((before, self.set(next)))
+    }
+
     pub fn update(&self, f: impl FnOnce(&mut Settings)) -> Settings {
+        let _change = self.change.lock().unwrap();
         let mut s = self.get();
         f(&mut s);
         self.set(s)
@@ -306,7 +342,17 @@ pub(crate) fn torrent_sync_needed(old: &Settings, new: &Settings) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_connections, torrent_sync_needed, Settings};
+    use super::{clamp_connections, merged, torrent_sync_needed, Settings};
+
+    #[test]
+    fn a_change_leaves_the_other_settings_alone() {
+        let now = Settings { seed_ratio_limit: 2.0, connections: 8, ..Default::default() };
+        let next = merged(&now, &serde_json::json!({ "torrentUpnp": false })).unwrap();
+        assert!(!next.torrent_upnp);
+        assert_eq!((next.seed_ratio_limit, next.connections), (2.0, 8));
+        assert!(merged(&now, &serde_json::json!({ "connections": "many" })).is_err());
+        assert!(merged(&now, &serde_json::json!([1])).is_err());
+    }
 
     #[test]
     fn connections_default_and_clamp() {
@@ -448,5 +494,19 @@ mod tests {
         let mut s = base.clone();
         s.seed_time_limit_minutes = 30;
         assert!(!torrent_sync_needed(&base, &s));
+    }
+
+    #[test]
+    fn schedule_and_temporary_limit_fields_default_and_round_trip() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.speed_windows.is_empty());
+        assert_eq!(old.temporary_limit_kbps, 0);
+        assert_eq!(old.temporary_limit_until, None);
+        let mut s = Settings::default();
+        s.temporary_limit_kbps = 512;
+        s.temporary_limit_until = Some(1234);
+        let round: Settings = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+        assert_eq!(round.temporary_limit_kbps, 512);
+        assert_eq!(round.temporary_limit_until, Some(1234));
     }
 }

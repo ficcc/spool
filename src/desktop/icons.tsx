@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { fileMarkFor, type FileMark } from './fileIdentity';
 
 /**
  * Spool's own icons. One language throughout: a 16px grid, 1.5px round strokes, no fills
@@ -18,6 +19,7 @@ const ui: Record<string, ReactNode> = {
   files: <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3" />,
   tabs: <path d="M2.5 3.5h11v9h-11zM2.5 6h11M4.5 4.75h.01M6.25 4.75h.01" />,
   grab: <path d="M2.5 4h6.5M2.5 7.5h6.5M2.5 11h4M12.25 3.5v8.5M10 9.75l2.25 2.25 2.25-2.25" />,
+  tag: <path d="M2.5 3.5h6.2l6.8 6.8-5.9 5.9-7.1-7zM5.3 6.1h.01" />,
   settings: <path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6M10 3v3M6 10v3" />,
   // actions
   link: <path d="M6.5 9.5l3-3M5 8l-1.4 1.4a2.5 2.5 0 003.5 3.5L8.5 11.5M11 8l1.4-1.4A2.5 2.5 0 008.9 3.1L7.5 4.5" />,
@@ -31,6 +33,7 @@ const ui: Record<string, ReactNode> = {
   check: <path d="M3 8.5l3.2 3.2L13 4.8" />,
   pin: <path d="M9.5 2.5l4 4-2.2 1.2-2 3.3.2 2-5-5 2-.2L9.8 5.7zM5.5 10.5l-3 3" />,
   list: <path d="M5.5 4.5h7M5.5 8h7M5.5 11.5h7M3 4.5h.01M3 8h.01M3 11.5h.01" />,
+  search: <path d="M7 2.5a4.5 4.5 0 110 9 4.5 4.5 0 010-9zM10.3 10.3L14 14" />,
   tray: <path d="M4 6.5l4 4 4-4" />,
   minus: <path d="M3.5 8h9" />,
   max: <path d="M3.5 3.5h9v9h-9z" />,
@@ -73,32 +76,23 @@ export function Mark({ size = 24 }: { size?: number }) {
   );
 }
 
-// ---------- file kinds, for downloads without a picture ----------
+// ---------- Spool's file marks, for downloads without a picture ----------
 
-export type FileKind = 'video' | 'audio' | 'archive' | 'document' | 'program' | 'image' | 'file';
-
-const KINDS: [FileKind, string[]][] = [
-  ['video', ['mp4', 'webm', 'mkv', 'mov', 'm4v', 'avi', 'flv', 'ts', 'm3u8', 'mpd']],
-  ['audio', ['mp3', 'm4a', 'ogg', 'opus', 'flac', 'wav', 'aac']],
-  ['archive', ['zip', 'rar', '7z', 'tar', 'gz', 'xz', 'bz2']],
-  ['document', ['pdf', 'doc', 'docx', 'txt', 'epub', 'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'md']],
-  ['program', ['exe', 'msi', 'msix', 'dmg', 'apk', 'iso', 'appx']],
-  ['image', ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'avif', 'heic']],
-];
-
-export function kindOfExt(ext: string): FileKind {
-  const e = ext.toLowerCase();
-  return KINDS.find(([, list]) => list.includes(e))?.[0] || 'file';
-}
-
-// 24px drawings, same stroke language as the interface icons.
-const kindArt: Record<FileKind, ReactNode> = {
+// 24px drawings, same stroke language as the interface icons. The extension badge
+// carries the exact type; the drawing carries the family.
+const markArt: Record<FileMark, ReactNode> = {
+  pdf: <><path d="M6 2.5h8l4.5 4.5v14H6zM14 2.5V7h4.5" /><path d="M9 12.5c2.2-2.8 4.5-2.8 6.2 0-1.9 2.8-4.3 2.8-6.2 0zM9 17h6" /></>,
+  document: <><path d="M6 2.5h8l4.5 4.5v14H6zM14 2.5V7h4.5" /><path d="M9 11.5h6M9 14.5h6M9 17.5h4" /></>,
+  sheets: <><path d="M4 4h16v16H4zM4 9h16M4 14h16M10 4v16M15 4v16" /></>,
+  slides: <><path d="M3.5 4h17v12h-17zM8 20h8M12 16v4" /><path d="M8 12l2.7-2.7 2.2 2.1 3.1-3.4" /></>,
+  text: <><path d="M5 3.5h6.5L15 7v13.5H5zM11.5 3.5V7H15" /><path d="M3 8.5C2 10 2 14 3 15.5M19 8.5c1 1.5 1 5.5 0 7" /></>,
+  archive: <><path d="M5 3.5h14v17H5zM9.5 3.5v3h5v-3M12 7v3M9.5 10h5v3h-5v3h5" /></>,
   video: <path d="M3.5 5.5h17v13h-17zM10 9.4v5.2l4.4-2.6z" />,
-  audio: <path d="M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0zM19 15.5a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />,
-  archive: <path d="M3.5 4h17v3.5h-17zM4.5 7.5v12h15v-12M10 11h4" />,
-  document: <path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 16.5h5" />,
-  program: <path d="M3.5 4.5h17v15h-17zM3.5 8h17M7.5 11.5l3 2.5-3 2.5M12.5 16.5h4" />,
+  audio: <path d="M4 10v4M7.3 7.5v9M10.7 5v14M14 8.5v7M17.3 6.5v11M20.5 10.5v3" />,
   image: <path d="M3.5 4.5h17v15h-17zM20.5 15.5l-5-5-9 9M9.5 8.8a1.3 1.3 0 11-2.6 0 1.3 1.3 0 012.6 0z" />,
+  program: <><path d="M3.5 5h17v14.5h-17zM3.5 8.5h17" /><path d="M12 10v6M9.2 13.3L12 16l2.8-2.7" /></>,
+  disc: <><circle cx="12" cy="12" r="8.5" /><circle cx="12" cy="12" r="2.2" /><path d="M12 6v1.5M18 12h-1.5M12 18v-1.5M6 12h1.5" /></>,
+  torrent: <><path d="M7 4v8a5 5 0 0010 0V4M7 4h3M14 4h3M7 6.5h3M14 6.5h3M17 6.5V10a5 5 0 01-10 0V6.5" /><path d="M12 15v5M9.7 17.5L12 20l2.3-2.5" /></>,
   file: <path d="M6 3h8l5 5v13H6zM14 3v5h5" />,
 };
 
@@ -107,13 +101,13 @@ const kindArt: Record<FileKind, ReactNode> = {
  * Sized by its container (the list's 64x40 slot, the details panel's 16:9, the window's tile).
  */
 export function FileTile({ ext, className, big }: { ext: string; className?: string; big?: boolean }) {
-  const kind = kindOfExt(ext);
+  const mark = fileMarkFor(ext);
   return (
     <div className={`filetile ${big ? 'big' : ''} ${className || ''}`}>
-      <svg width={big ? 40 : 20} height={big ? 40 : 20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={big ? 1.25 : 1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {kindArt[kind]}
+      <svg width={big ? 38 : 21} height={big ? 38 : 21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={big ? 1.25 : 1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {markArt[mark]}
       </svg>
-      {big && <span>{ext.toUpperCase()}</span>}
+      {ext && <span className="markext">{ext.toUpperCase()}</span>}
     </div>
   );
 }

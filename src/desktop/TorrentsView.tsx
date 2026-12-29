@@ -1,19 +1,29 @@
 import { useEffect, useState } from 'react';
-import { api, bytes, clock, displayName, isRunning, proxyProblem, speed, trackerLines, type Job, type Settings, type TorrentDetails } from './api';
+import { api, bytes, clock, displayName, errorText, isRunning, proxyProblem, speed, trackerLines, type Job, type Settings, type TorrentDetails } from './api';
 import { Icon } from './icons';
 import { Thumb } from './parts';
+import { TriStateCheckbox } from './ListToolbar';
+import { LabelChips } from './LabelsDialog';
 
 /** The Torrents section's list: one row per torrent, with its live numbers. */
 export function TorrentsList({
   jobs,
   selectedId,
+  checkedIds,
   onSelect,
+  onToggleChecked,
+  onToggleAll,
   onMenu,
+  onError,
 }: {
   jobs: Job[];
   selectedId: string | null;
+  checkedIds: ReadonlySet<string>;
   onSelect: (id: string) => void;
+  onToggleChecked: (id: string) => void;
+  onToggleAll: () => void;
   onMenu: (job: Job, x: number, y: number) => void;
+  onError: (message: string) => void;
 }) {
   if (jobs.length === 0) {
     return (
@@ -23,10 +33,20 @@ export function TorrentsList({
       </div>
     );
   }
+  const allChecked = jobs.length > 0 && jobs.every((j) => checkedIds.has(j.id));
+  const someChecked = jobs.some((j) => checkedIds.has(j.id));
   return (
     <table className="list torrents">
       <thead>
         <tr>
+          <th className="checkcol">
+            <TriStateCheckbox
+              checked={allChecked}
+              indeterminate={someChecked && !allChecked}
+              onChange={onToggleAll}
+              label="Select all shown torrents"
+            />
+          </th>
           <th>Name</th>
           <th className="num">Size</th>
           <th className="num">Download</th>
@@ -44,7 +64,7 @@ export function TorrentsList({
           return (
             <tr
               key={j.id}
-              className={`row ${selectedId === j.id ? 'sel' : ''}`}
+              className={`row ${selectedId === j.id ? 'sel' : ''} ${checkedIds.has(j.id) ? 'checked' : ''}`}
               tabIndex={0}
               onClick={() => onSelect(j.id)}
               onDoubleClick={() => void api.openWindow(j.id)}
@@ -53,9 +73,12 @@ export function TorrentsList({
                 onMenu(j, e.clientX, e.clientY + 4);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') void api.openWindow(j.id);
+                if (e.key === 'Enter' && e.target === e.currentTarget) void api.openWindow(j.id);
               }}
             >
+              <td className="checkcol" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+                <TriStateCheckbox checked={checkedIds.has(j.id)} onChange={() => onToggleChecked(j.id)} label={`Select ${displayName(j)}`} />
+              </td>
               <td>
                 <div className="who">
                   <Thumb job={j} />
@@ -68,17 +91,17 @@ export function TorrentsList({
                   </div>
                 </div>
               </td>
-              <td className="num">{j.size > 0 ? `${bytes(j.downloaded)} of ${bytes(j.size)}` : bytes(j.downloaded)}</td>
+              <td className="num">{j.size > 0 ? `${bytes(j.downloaded)} of ${bytes(j.size)}` : j.downloaded > 0 ? bytes(j.downloaded) : '—'}</td>
               <td className="num">{j.speed > 0 ? speed(j.speed) : '—'}</td>
               <td className="num">{j.torrent.seeders}</td>
               <td className="num">{j.torrent.peers}</td>
-              <td className="act">
+              <td className="act" onDoubleClick={(e) => e.stopPropagation()}>
                 <div>
                   <button
                     className="btn sm"
                     onClick={(e) => {
                       e.stopPropagation();
-                      a.run();
+                      void a.run().catch((err) => onError(errorText(err, 'That did not work.')));
                     }}
                   >
                     {a.label}
@@ -104,12 +127,14 @@ export function TorrentsList({
   );
 }
 
-function action(j: Job): { label: string; run: () => void } {
-  if (isRunning(j)) return { label: 'Pause', run: () => void api.pause(j.id) };
-  if (j.status === 'paused') return { label: 'Resume', run: () => void api.resume(j.id) };
-  if (j.status === 'queued') return { label: 'Start now', run: () => void api.startNow(j.id) };
-  if (j.status === 'error' || j.status === 'cancelled') return { label: 'Retry', run: () => void api.resume(j.id) };
-  return { label: 'Open', run: () => void api.open(j.id) };
+function action(j: Job): { label: string; run: () => Promise<void> } {
+  if (j.status === 'pending') return { label: 'Open window', run: () => api.openWindow(j.id) };
+  if (isRunning(j)) return { label: 'Pause', run: () => api.pause(j.id) };
+  if (j.status === 'paused') return { label: 'Resume', run: () => api.resume(j.id) };
+  if (j.status === 'queued') return { label: 'Start now', run: () => api.startNow(j.id) };
+  if (j.status === 'scheduled') return { label: 'Start now', run: () => api.resume(j.id) };
+  if (j.status === 'error' || j.status === 'cancelled') return { label: 'Retry', run: () => api.resume(j.id) };
+  return { label: 'Open', run: () => api.open(j.id) };
 }
 
 type PeerRates = { down: number; up: number };
@@ -190,13 +215,11 @@ function proxyNote(proxy: string): string {
 export function TorrentPanel({
   job,
   settings,
-  onSettings,
   editTrackersRequest,
   onEditTrackersConsumed,
 }: {
   job: Job;
   settings: Settings | null;
-  onSettings: (s: Settings) => void;
   editTrackersRequest?: number;
   onEditTrackersConsumed?: () => void;
 }) {
@@ -275,12 +298,16 @@ export function TorrentPanel({
   const trackers = details?.trackers?.length ? details.trackers : job.torrent.trackers;
   const proxy = proxyInput.trim();
   const a = action(job);
+  const act = (p: Promise<unknown>) => {
+    setActionError('');
+    void p.catch((e) => setActionError(errorText(e, 'That did not work.')));
+  };
   const saveProxy = () => {
     if (!settings) return;
     const problem = proxyProblem(proxy);
     setProxyError(problem);
     if (problem) return;
-    void api.setSettings({ ...settings, proxy }).then(onSettings);
+    void api.patchSettings({ proxy }).catch((e) => setProxyError(errorText(e, 'The proxy did not save.')));
   };
 
   const peerRows = (details?.peers ?? []).map((p) => {
@@ -304,11 +331,11 @@ export function TorrentPanel({
     const numeric = peerSort.key === 'down' || peerSort.key === 'up' || peerSort.key === 'downloaded' || peerSort.key === 'uploaded';
     const diff = numeric
       ? peerNum(a, peerSort.key) - peerNum(b, peerSort.key)
-      : peerText(a, peerSort.key).localeCompare(peerText(b, peerSort.key));
+      : peerText(a, peerSort.key).localeCompare(peerText(b, peerSort.key), undefined, { numeric: true });
     const directed = peerSort.asc ? diff : -diff;
     return directed || a.p.ip.localeCompare(b.p.ip) || a.p.port - b.p.port;
   });
-  const sortBy = (key: PeerSortKey) => setPeerSort((s) => ({ key, asc: s.key === key ? !s.asc : true }));
+  const sortBy = (key: PeerSortKey) => setPeerSort((s) => ({ key, asc: s.key === key ? !s.asc : ['address', 'client', 'country'].includes(key) }));
   const peerCols: { key: PeerSortKey; label: string; numeric?: boolean }[] = [
     { key: 'address', label: 'Address' },
     { key: 'client', label: 'Client' },
@@ -322,6 +349,7 @@ export function TorrentPanel({
   return (
     <>
       <div className="nm">{displayName(job)}</div>
+      <LabelChips job={job} />
       {job.status === 'done' ? (
         <div className="donebar">
           <span className="pill pos">
@@ -343,7 +371,7 @@ export function TorrentPanel({
             <i style={{ width: `${(pct * 100).toFixed(1)}%` }} />
           </div>
           <div className="phase num">
-            {(pct * 100).toFixed(1)}% · {bytes(job.downloaded)} of {bytes(job.size)}
+            {job.size > 0 ? `${(pct * 100).toFixed(1)}% · ${bytes(job.downloaded)} of ${bytes(job.size)}` : 'Size not known yet'}
           </div>
         </>
       )}
@@ -416,8 +444,9 @@ export function TorrentPanel({
           <>
             <textarea
               aria-label="Trackers"
+              className="tedit"
+              spellCheck={false}
               rows={5}
-              style={{ width: '100%' }}
               value={trackerDraft}
               onChange={(e) => setTrackerDraft(e.target.value)}
             />
@@ -458,6 +487,7 @@ export function TorrentPanel({
               <button
                 className="btn"
                 disabled={isRunning(job) || job.torrent.fetchingMetadata || job.phase === 'Checking…' || actionBusy}
+                title={isRunning(job) ? 'Pause the torrent to change its trackers' : undefined}
                 onClick={() => {
                   setTrackerDraft(trackers.join('\n'));
                   setTrackerError('');
@@ -556,10 +586,10 @@ export function TorrentPanel({
       )}
 
       <div className="tacts">
-        <button className="btn" onClick={a.run}>
+        <button className="btn" onClick={() => act(a.run())}>
           {a.label}
         </button>
-        <button className="btn" onClick={() => void api.show(job.id)}>
+        <button className="btn" onClick={() => act(api.show(job.id))}>
           Open folder
         </button>
         {job.status === 'done' && job.torrent.seeding && (
@@ -622,7 +652,7 @@ export function TorrentPanel({
             Reannounce
           </button>
         )}
-        <button className="btn danger" onClick={() => void api.remove([job.id])}>
+        <button className="btn danger" onClick={() => act(api.remove([job.id]))}>
           Remove
         </button>
       </div>

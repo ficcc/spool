@@ -101,6 +101,9 @@ pub async fn video(tools: &Tools, url: &str, cookies: &[Cookie], audio_format: &
             args.extend(["--user-agent".into(), user_agent.to_string()]);
         }
     }
+    if let Some(proxy) = engine_http::proxy_url() {
+        args.extend(["--proxy".into(), proxy]);
+    }
     let work = work_dir(job_id);
     let cookie_file = work.join("probe-cookies.txt");
     if !cookies.is_empty() {

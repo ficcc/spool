@@ -218,14 +218,9 @@ impl Tools {
     pub async fn setup(&self) -> Result<()> {
         let _guard = self.work.lock().await;
         let result = self.setup_inner().await;
-        if let Err(e) = &result {
-            self.set(|s| {
-                s.busy = false;
-                s.message = format!("Setup didn't finish: {e:#}. Check the internet connection and try again.");
-            });
-        }
         self.detect().await;
-        result
+        // (the window shows this; detect() would have overwritten it in the status)
+        result.map_err(|e| anyhow::anyhow!("Setup didn't finish: {e:#}. Check the internet connection and try again."))
     }
 
     async fn setup_inner(&self) -> Result<()> {
@@ -314,8 +309,17 @@ impl Tools {
             .arg("-U")
             .no_window()
             .output()
-            .await
-            .context("yt-dlp did not start")?;
+            .await;
+        let out = match out {
+            Ok(out) => out,
+            Err(e) => {
+                self.set(|s| {
+                    s.busy = false;
+                    s.message = "Could not update yt-dlp right now.".into();
+                });
+                return Err(e).context("yt-dlp did not start");
+            }
+        };
         let version = self.ytdlp_version().await.unwrap_or_default();
         let ok = out.status.success();
         self.set(|s| {

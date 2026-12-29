@@ -126,7 +126,7 @@ if (input && answer) {
       return rows(`A file host page on ${host}`, 'Do the wait and the captcha in your browser; Spool takes over the moment the file starts', "Picks up where it stopped if the host allows it; free accounts are often one connection");
     const kind = KINDS.find(([re]) => re.test(ext));
     if (kind)
-      return rows(`${kind[1]} (.${ext}) from ${host}`, 'Eight connections at once, each saving its part as it arrives', 'Each part carries on from where it stopped, even after a restart');
+      return rows(`${kind[1]} (.${ext}) from ${host}`, 'Up to 32 connections at once, each saving its part as it arrives', 'Each part carries on from where it stopped, even after a restart');
     return rows(`A page on ${host}`, 'Spool asks yt-dlp to look for a video on it; if there is none, try the link to the file itself', '—');
   };
   const render = () => {

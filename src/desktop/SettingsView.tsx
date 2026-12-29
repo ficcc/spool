@@ -1,20 +1,28 @@
 import { useEffect, useState } from 'react';
 import { AppVersionRow } from './AppUpdate';
-import { api, blocklistProblem, proxyProblem, type Settings, type ToolsStatus } from './api';
+import { api, blocklistProblem, errorText, limitText, proxyProblem, type Settings, type ToolsStatus } from './api';
 import { startAtLogin } from './platform';
+import { SpeedScheduleDialog } from './SpeedScheduleDialog';
+import { scheduleSummary } from './scheduleModel';
 
 function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
   return <button className="switch" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)} />;
 }
 
+/** A typed number kept within its limits, or null when it isn't a number. */
+function typed(text: string, min: number, max: number, whole = true): number | null {
+  const t = text.trim().replace(',', '.');
+  const n = Number(t);
+  if (!t || !Number.isFinite(n)) return null;
+  return Math.max(min, Math.min(max, whole ? Math.floor(n) : n));
+}
+
 export function SettingsView({
   settings,
-  onChange,
   tools,
   extOnline,
 }: {
   settings: Settings;
-  onChange: (s: Settings) => void;
   tools: ToolsStatus | null;
   extOnline: boolean;
 }) {
@@ -32,6 +40,12 @@ export function SettingsView({
   const [blocklistError, setBlocklistError] = useState('');
   const [blocklistLoadError, setBlocklistLoadError] = useState('');
   const [engineError, setEngineError] = useState('');
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [ratioDraft, setRatioDraft] = useState(String(settings.seedRatioLimit));
   const [timeDraft, setTimeDraft] = useState(String(settings.seedTimeLimitMinutes));
   const [maxPeersDraft, setMaxPeersDraft] = useState(String(settings.torrentMaxPeers));
@@ -39,8 +53,16 @@ export function SettingsView({
   const [listenPortError, setListenPortError] = useState('');
   const [listenPort, setListenPort] = useState(0);
   const [listenWarning, setListenWarning] = useState('');
+  const [commandDraft, setCommandDraft] = useState(settings.postDownloadCommand);
+  const [saveError, setSaveError] = useState('');
+  const [toolsError, setToolsError] = useState('');
+  // goes up when a change has been applied, to ask the torrent engine how that went
+  const [applied, setApplied] = useState(0);
   useEffect(() => {
-    void api.info().then(setInfo);
+    setCommandDraft(settings.postDownloadCommand);
+  }, [settings.postDownloadCommand]);
+  useEffect(() => {
+    void api.info().then(setInfo).catch(() => {});
   }, [settings.downloadDir]);
   useEffect(() => {
     setProxyDraft(settings.proxy);
@@ -82,59 +104,72 @@ export function SettingsView({
     return () => {
       dead = true;
     };
-  }, [settings.torrentBlocklistUrl, settings.torrentUpnp, settings.torrentMaxPeers, settings.torrentListenPort]);
+  }, [applied]);
 
-  const save = (patch: Partial<Settings>) => void api.setSettings({ ...settings, ...patch }).then(onChange);
+  // Only what changed is sent, so two quick changes never undo each other. The new values come
+  // back through the "settings" event; this answers once the torrent engine has taken them too.
+  const save = (patch: Partial<Settings>) => {
+    setSaveError('');
+    void api
+      .patchSettings(patch)
+      .catch((e) => setSaveError(errorText(e, 'That setting did not save.')))
+      .finally(() => setApplied((n) => n + 1));
+  };
+  const runTools = (p: Promise<unknown>) => {
+    setToolsError('');
+    void p.catch((e) => setToolsError(errorText(e, 'That did not work. Check the internet connection and try again.')));
+  };
   const commitProxy = () => {
     const problem = proxyProblem(proxyDraft);
     setProxyError(problem);
-    if (!problem) save({ proxy: proxyDraft.trim() });
+    if (!problem && proxyDraft.trim() !== settings.proxy) save({ proxy: proxyDraft.trim() });
   };
-  const commitDownLimit = () => {
-    const n = Math.max(0, Math.min(1_000_000, Math.floor(Number(downLimit) || 0)));
-    setDownLimit(String(n));
-    save({ torrentDownloadLimitKbps: n });
+  const commitCommand = () => {
+    if (commandDraft.trim() !== settings.postDownloadCommand) save({ postDownloadCommand: commandDraft.trim() });
   };
-  const commitUpLimit = () => {
-    const n = Math.max(0, Math.min(1_000_000, Math.floor(Number(upLimit) || 0)));
-    setUpLimit(String(n));
-    save({ torrentUploadLimitKbps: n });
+  // Leaving a number field: what isn't a number puts the old value back.
+  const commitNumber = (
+    key: 'torrentDownloadLimitKbps' | 'torrentUploadLimitKbps' | 'seedRatioLimit' | 'seedTimeLimitMinutes' | 'torrentMaxPeers',
+    text: string,
+    setText: (v: string) => void,
+    min: number,
+    max: number,
+    whole = true
+  ) => {
+    const n = typed(text, min, max, whole) ?? settings[key];
+    setText(String(n));
+    if (n !== settings[key]) save({ [key]: n });
   };
+  const commitDownLimit = () => commitNumber('torrentDownloadLimitKbps', downLimit, setDownLimit, 0, 1_000_000);
+  const commitUpLimit = () => commitNumber('torrentUploadLimitKbps', upLimit, setUpLimit, 0, 1_000_000);
+  const commitRatio = () => commitNumber('seedRatioLimit', ratioDraft, setRatioDraft, 0, 1000, false);
+  const commitTime = () => commitNumber('seedTimeLimitMinutes', timeDraft, setTimeDraft, 0, 1_000_000);
+  const commitMaxPeers = () => commitNumber('torrentMaxPeers', maxPeersDraft, setMaxPeersDraft, 10, 1000);
   const commitBlocklist = () => {
     const problem = blocklistProblem(blocklistDraft);
     setBlocklistError(problem);
-    if (!problem) save({ torrentBlocklistUrl: blocklistDraft.trim() });
-  };
-  const commitRatio = () => {
-    const n = Math.max(0, Math.min(1000, Number(ratioDraft) || 0));
-    setRatioDraft(String(n));
-    save({ seedRatioLimit: n });
-  };
-  const commitTime = () => {
-    const n = Math.max(0, Math.min(1_000_000, Math.floor(Number(timeDraft) || 0)));
-    setTimeDraft(String(n));
-    save({ seedTimeLimitMinutes: n });
-  };
-  const commitMaxPeers = () => {
-    const n = Math.max(10, Math.min(1000, Math.floor(Number(maxPeersDraft) || 0)));
-    setMaxPeersDraft(String(n));
-    save({ torrentMaxPeers: n });
+    if (!problem && blocklistDraft.trim() !== settings.torrentBlocklistUrl) save({ torrentBlocklistUrl: blocklistDraft.trim() });
   };
   const commitListenPort = () => {
-    const n = Math.floor(Number(listenPortDraft));
-    if (!(n === 0 || (n >= 1024 && n <= 65535))) {
+    const n = typed(listenPortDraft, -1, 65536);
+    if (n === null || !(n === 0 || (n >= 1024 && n <= 65535))) {
       setListenPortError('Use 1024–65535, or 0 for automatic.');
       return;
     }
     setListenPortError('');
     setListenPortDraft(String(n));
-    save({ torrentListenPort: n });
+    if (n !== settings.torrentListenPort) save({ torrentListenPort: n });
   };
 
   const addRule = () => {
-    const pattern = rulePattern.trim();
-    if (!pattern || !ruleDir.trim()) return;
-    save({ routingRules: [...settings.routingRules, { match: ruleMatch, pattern, dir: ruleDir.trim() }] });
+    // "zip, .mp4" makes a rule for each type; a site may be pasted as a whole address
+    const patterns = rulePattern
+      .split(/[\s,;]+/)
+      .map((p) => (ruleMatch === 'ext' ? p.replace(/^[*.]+/, '') : p.replace(/^https?:\/\//i, '').split('/')[0]).toLowerCase())
+      .filter(Boolean);
+    const dir = ruleDir.trim();
+    if (!patterns.length || !dir) return;
+    save({ routingRules: [...settings.routingRules, ...[...new Set(patterns)].map((pattern) => ({ match: ruleMatch, pattern, dir }))] });
     setRulePattern('');
     setRuleDir('');
   };
@@ -147,6 +182,14 @@ export function SettingsView({
           <p className="finding">Saved as you change them.</p>
         </div>
       </div>
+
+      {saveError && (
+        <div className="notice warn" role="alert">
+          <div className="txt">
+            <b>{saveError}</b>
+          </div>
+        </div>
+      )}
 
       <div className="settings-grid">
         <section className="panel">
@@ -174,9 +217,12 @@ export function SettingsView({
               <button
                 className="btn"
                 onClick={() =>
-                  void api.pickFolder(info?.downloadDir || '').then((p) => {
-                    if (p) save({ downloadDir: p });
-                  })
+                  void api
+                    .pickFolder(info?.downloadDir || '')
+                    .then((p) => {
+                      if (p) save({ downloadDir: p });
+                    })
+                    .catch((e) => setSaveError(errorText(e, 'The folder could not be picked.')))
                 }
               >
                 Change…
@@ -217,8 +263,12 @@ export function SettingsView({
                 aria-label="Post-download command"
                 placeholder='e.g. move "%DL_FILE_PATH%" "D:\done"'
                 spellCheck={false}
-                value={settings.postDownloadCommand}
-                onChange={(e) => save({ postDownloadCommand: e.target.value })}
+                value={commandDraft}
+                onChange={(e) => setCommandDraft(e.target.value)}
+                onBlur={commitCommand}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                }}
               />
             </div>
           </div>
@@ -230,8 +280,10 @@ export function SettingsView({
             <div className="sites">
               {settings.routingRules.length === 0 && <span style={{ padding: '0 12px' }}>None</span>}
               {settings.routingRules.map((r, i) => (
-                <span key={i}>
-                  {r.match === 'ext' ? 'Type' : 'Site'} · {r.pattern} → {r.dir}
+                <span key={i} title={`${r.pattern} → ${r.dir}`}>
+                  <i>
+                    {r.match === 'ext' ? 'Type' : 'Site'} · {r.pattern} → {r.dir}
+                  </i>
                   <button aria-label="Remove rule" onClick={() => save({ routingRules: settings.routingRules.filter((_, n) => n !== i) })}>
                     ×
                   </button>
@@ -307,7 +359,7 @@ export function SettingsView({
             <div className="seg num">
               {[256, 1024, 4096].map((k) => (
                 <button key={k} aria-pressed={settings.speedLimitKbps === k} onClick={() => save({ speedLimitKbps: k })}>
-                  {k >= 1024 ? `${k / 1024} MB/s` : `${k} KB/s`}
+                  {limitText(k)}
                 </button>
               ))}
             </div>
@@ -325,6 +377,32 @@ export function SettingsView({
               <span>Otherwise it stays open showing Saved, with Play and Open folder.</span>
             </div>
             <Switch on={settings.closeWindowWhenDone} label="Close window when finished" onChange={(v) => save({ closeWindowWhenDone: v })} />
+          </div>
+        </section>
+
+        <section className="panel">
+          <div className="head">
+            <h2>Speed schedule</h2>
+            <span>Local time</span>
+          </div>
+          <div className="setrow">
+            <div className="l">
+              <b>Weekly limits and quiet hours</b>
+              <span>Set download and upload caps for times you choose, or pause downloading during a window. Zero means no extra limit. Seed uploads follow the upload cap.</span>
+            </div>
+            <button className="btn" onClick={() => setScheduleOpen(true)}>
+              Edit schedule…
+            </button>
+          </div>
+          <div className="setrow">
+            <div className="l">
+              <span>
+                {settings.speedWindows?.length
+                  ? `${settings.speedWindows.length} ${settings.speedWindows.length === 1 ? 'window' : 'windows'} saved.`
+                  : 'No windows saved yet.'}
+                {settings.speedWindows?.length ? ` ${scheduleSummary(settings.speedWindows, clock)}` : ''}
+              </span>
+            </div>
           </div>
         </section>
 
@@ -540,7 +618,7 @@ export function SettingsView({
               {settings.skipSites.length === 0 && <span style={{ padding: '0 12px' }}>None</span>}
               {settings.skipSites.map((s) => (
                 <span key={s}>
-                  {s}
+                  <i>{s}</i>
                   <button aria-label={`Catch downloads on ${s} again`} onClick={() => save({ skipSites: settings.skipSites.filter((x) => x !== s) })}>
                     ×
                   </button>
@@ -551,8 +629,8 @@ export function SettingsView({
               className="field-inline"
               onSubmit={(e) => {
                 e.preventDefault();
-                const h = site.trim().replace(/^https?:\/\//, '').split('/')[0];
-                if (h) save({ skipSites: [...settings.skipSites, h] });
+                const h = site.trim().replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
+                if (h && !settings.skipSites.includes(h)) save({ skipSites: [...settings.skipSites, h] });
                 setSite('');
               }}
             >
@@ -603,11 +681,21 @@ export function SettingsView({
                 {tools?.jsRuntime ? ` · YouTube helper: ${tools.jsRuntime}` : ''}
                 {tools ? ` · ffmpeg ${tools.ffmpeg ? 'ready' : 'missing'}` : ''}
               </span>
+              {toolsError && (
+                <span role="alert" style={{ color: '#f87171', fontSize: 12 }}>
+                  {toolsError}
+                </span>
+              )}
             </div>
             <span style={{ display: 'flex', gap: 8 }}>
+              {tools?.ready && tools.missing.length > 0 && (
+                <button className="btn" disabled={tools.busy} title={`Adds ${tools.missing.join(', ')}`} onClick={() => runTools(api.setupTools())}>
+                  {tools.busy ? 'Working…' : "Add what's missing"}
+                </button>
+              )}
               {tools?.ready ? (
                 tools.updateAvailable ? (
-                  <button className="btn primary" disabled={tools.busy} onClick={() => void api.updateTools()}>
+                  <button className="btn primary" disabled={tools.busy} onClick={() => runTools(api.updateTools())}>
                     {tools.busy ? 'Updating…' : 'Update now'}
                   </button>
                 ) : (
@@ -616,14 +704,14 @@ export function SettingsView({
                     disabled={checking}
                     onClick={() => {
                       setChecking(true);
-                      void api.checkUpdates().finally(() => setChecking(false));
+                      runTools(api.checkUpdates().finally(() => setChecking(false)));
                     }}
                   >
                     {checking ? 'Checking…' : 'Check now'}
                   </button>
                 )
               ) : (
-                <button className="btn primary" disabled={tools?.busy} onClick={() => void api.setupTools()}>
+                <button className="btn primary" disabled={tools?.busy} onClick={() => runTools(api.setupTools())}>
                   {tools?.busy ? tools.message : 'Set up'}
                 </button>
               )}
@@ -638,6 +726,7 @@ export function SettingsView({
           </div>
         </section>
       </div>
+      {scheduleOpen && <SpeedScheduleDialog settings={settings} close={() => setScheduleOpen(false)} />}
     </div>
   );
 }

@@ -8,16 +8,19 @@ import {
   clock,
   displayName,
   duration,
-  extOf,
-  formatLabel,
+  errorText,
   host,
   isRunning,
+  jobTypeText,
   kindOf,
+  limitText,
   on,
   speed,
   timeLeft,
   type Job,
+  type QueueState,
   type Settings,
+  type StartRequest,
   type Status,
   type Tab,
   type ToolsStatus,
@@ -28,6 +31,22 @@ import { FileTile, Icon, type IconName } from './icons';
 import { SettingsView } from './SettingsView';
 import { TorrentPanel, TorrentsList } from './TorrentsView';
 import { JobMenu } from './JobMenu';
+import { BulkBar, ListToolbar, TriStateCheckbox } from './ListToolbar';
+import {
+  applyListTools,
+  bulkTargets,
+  categoryNames,
+  filterByCategory,
+  filterByTag,
+  isSortKey,
+  needsBulkConfirm,
+  tagNames,
+  type BulkAction,
+  type SortKey,
+} from './listTools';
+import { LabelChips, LabelsDialog } from './LabelsDialog';
+import { keepDialogFocus } from './dialogFocus';
+import { SpeedLimitControl } from './SpeedLimitControl';
 
 type View = 'all' | 'active' | 'paused' | 'scheduled' | 'failed' | 'saved' | 'torrents' | 'video' | 'audio' | 'file' | 'tabs' | 'grab' | 'settings';
 
@@ -60,7 +79,6 @@ function notify(title: string, body: string) {
 }
 
 function inView(j: Job, v: View): boolean {
-  if (j.status === 'cancelled') return v === 'all' || v === 'torrents';
   switch (v) {
     case 'active':
       return isRunning(j) || j.status === 'pending' || j.status === 'queued';
@@ -89,8 +107,24 @@ export function MainWindow() {
   const [extOnline, setExtOnline] = useState(false);
   const [tools, setTools] = useState<ToolsStatus | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [queueState, setQueueState] = useState<QueueState>({ manualHeld: false, scheduleHeld: false });
   const [view, setView] = useState<View>('all');
   const [selected, setSelected] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>(() => {
+    try {
+      const saved = localStorage.getItem('spool.listSort');
+      return isSortKey(saved) ? saved : 'newest';
+    } catch {
+      return 'newest';
+    }
+  });
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState<{ action: 'cancel' | 'remove'; ids: string[]; unfinished: number } | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [categoryScope, setCategoryScope] = useState<string | null>(null);
+  const [tagFilter, setTagFilter] = useState('');
+  const [labelId, setLabelId] = useState<string | null>(null);
   const [paste, setPaste] = useState('');
   const [pasteError, setPasteError] = useState('');
   const [updatePromptDismissed, setUpdatePromptDismissed] = useState(false);
@@ -102,28 +136,49 @@ export function MainWindow() {
   const [trackerEdit, setTrackerEdit] = useState<{ id: string; nonce: number } | null>(null);
   const [busyUpdate, setBusyUpdate] = useState(false);
 
+  /** Runs something the person asked for, and says so when it didn't work. */
+  const act = (p: Promise<unknown>, fallback = 'That did not work.') => {
+    setMenuError('');
+    void p.catch((e) => setMenuError(errorText(e, fallback)));
+  };
+  const request = (r: StartRequest) => act(api.request(r), 'The download could not be added.');
+
   useEffect(() => {
     void api.jobs().then(setJobs);
     void api.tabs().then((t) => t && setTabs(t));
     void api.extensionConnected().then(setExtOnline);
     void api.tools().then(setTools);
     void api.settings().then(setSettings);
+    void api.queueState().then(setQueueState);
     void api.takeView().then((v) => {
       if (v) setView(v as View);
     });
+    const clearListFilters = () => {
+      setQuery('');
+      setTagFilter('');
+      setCategoryScope(null);
+      setChecked(new Set());
+      setBulkConfirm(null);
+      setMenu(null);
+    };
     const offs = [
       on<Job[]>('jobs', setJobs),
       on<Tab[]>('tabs', setTabs),
       on<{ connected: boolean }>('ext', (e) => setExtOnline(e.connected)),
       on<ToolsStatus>('tools', setTools),
       on<Settings>('settings', setSettings),
+      on<QueueState>('queue-state', setQueueState),
       // "Show in main window" on a download's title bar
       on<string>('select-job', (id) => {
+        clearListFilters();
         setView('all');
         setSelected(id);
       }),
       // files picked in a "Grab links" window: show them in Downloading
-      on<string>('show-view', (v) => setView(v as View)),
+      on<string>('show-view', (v) => {
+        clearListFilters();
+        setView(v as View);
+      }),
     ];
     return () => offs.forEach((f) => f());
   }, []);
@@ -131,19 +186,24 @@ export function MainWindow() {
   // Dropping a .torrent file onto the window downloads the torrent's contents.
   useEffect(() => {
     let stop: (() => void) | null = null;
+    let dead = false;
     void getCurrentWebviewWindow()
       .onDragDropEvent((event) => {
         if (event.payload.type === 'drop') {
           for (const p of event.payload.paths) {
-            if (p.toLowerCase().endsWith('.torrent')) void api.request({ url: p });
+            if (p.toLowerCase().endsWith('.torrent')) request({ url: p });
           }
         }
       })
-      .then((un) => (stop = un));
+      .then((un) => {
+        if (dead) un();
+        else stop = un;
+      });
     return () => {
+      dead = true;
       stop?.();
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Clipboard URL watcher: when a new web address is copied, offer it in the paste box (only
   // when the box is empty, so it never overwrites what the person is typing).
@@ -153,7 +213,7 @@ export function MainWindow() {
     const poll = async () => {
       try {
         const text = ((await navigator.clipboard.readText()) || '').trim();
-        if (text && /^https?:\/\//i.test(text) && text !== lastClip.current && !paste) {
+        if (text && /^(https?:\/\/|magnet:\?)/i.test(text) && text !== lastClip.current && !paste) {
           lastClip.current = text;
           setPaste(text);
         }
@@ -183,23 +243,47 @@ export function MainWindow() {
     }
   }, [jobs]);
 
+  // Escape closes whatever is open on top: the row menu, or a question (as "Not now").
+  const escape = useRef(() => {});
+  escape.current = () => {
+    if (menu) setMenu(null);
+    else if (labelId) setLabelId(null);
+    else if (confirmRetry) setConfirmRetry(null);
+    else if (askUpdate) skipUpdate();
+    else if (bulkConfirm && !bulkBusy) setBulkConfirm(null);
+    else if (confirmDelete && !deleting) setConfirmDelete(null);
+  };
   useEffect(() => {
     const close = () => setMenu(null);
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Element && e.target.closest('.menu'))) setMenu(null);
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenu(null);
+      if (e.key === 'Escape') escape.current();
     };
     window.addEventListener('click', close);
     window.addEventListener('blur', close);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('click', close);
       window.removeEventListener('blur', close);
+      window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('keydown', onKey);
     };
   }, []);
 
+  const openView = (v: View) => {
+    setCategoryScope(null);
+    setTagFilter('');
+    setQuery('');
+    setChecked(new Set());
+    setBulkConfirm(null);
+    setView(v);
+  };
+
   const openTrackers = (job: Job) => {
-    setView('torrents');
+    openView('torrents');
     setSelected(job.id);
     setTrackerEdit((t) => ({ id: job.id, nonce: (t?.nonce ?? 0) + 1 }));
     requestAnimationFrame(() => document.querySelector('.tbottom')?.scrollIntoView({ block: 'nearest' }));
@@ -213,13 +297,155 @@ export function MainWindow() {
     }
     return c;
   }, [visible]);
-  const list = visible.filter((j) => inView(j, view));
+  const categoryOptions = useMemo(() => categoryNames(visible), [visible]);
+  const uncategorisedCount = useMemo(() => visible.filter((j) => !(j.category || '').trim()).length, [visible]);
+  const scopeJobs = useMemo(
+    () => (categoryScope !== null ? filterByCategory(visible, categoryScope) : visible.filter((j) => inView(j, view))),
+    [visible, view, categoryScope],
+  );
+  const availableTags = useMemo(() => tagNames(scopeJobs), [scopeJobs]);
+  const viewJobs = useMemo(() => filterByTag(scopeJobs, tagFilter), [scopeJobs, tagFilter]);
+  const list = useMemo(() => applyListTools(viewJobs, query, sort), [viewJobs, query, sort]);
+  const ticked = useMemo(() => list.filter((j) => checked.has(j.id)), [list, checked]);
+
+  // A new section starts with a fresh search and no ticks. Sort is kept across sections.
+  useEffect(() => {
+    setQuery('');
+    setTagFilter('');
+    setChecked(new Set());
+    setBulkConfirm(null);
+  }, [view, categoryScope]);
+
+  useEffect(() => {
+    if (!tagFilter) return;
+    const matched = availableTags.find((tag) => tag.toLowerCase() === tagFilter.toLowerCase());
+    if (!matched) setTagFilter('');
+    else if (matched !== tagFilter) setTagFilter(matched);
+  }, [availableTags, tagFilter]);
+
+  useEffect(() => {
+    if (categoryScope === null) return;
+    if (categoryScope === '' ? uncategorisedCount === 0 : !categoryOptions.some((name) => name.toLowerCase() === categoryScope.toLowerCase())) {
+      setCategoryScope(null);
+    }
+  }, [categoryOptions, categoryScope, uncategorisedCount]);
+
+  // A job moving out of this section, or a search hiding it, cannot stay ticked.
+  useEffect(() => {
+    setChecked((prev) => {
+      if (prev.size === 0) return prev;
+      const shown = new Set(list.map((j) => j.id));
+      const next = new Set([...prev].filter((id) => shown.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [list]);
+
   // "Clear finished": what this view shows that is over (saved, failed or cancelled). Files stay.
   const finishedHere = list.filter((j) => j.status === 'done' || j.status === 'error' || j.status === 'cancelled');
-  const sel = view === 'torrents' ? list.find((j) => j.id === selected) || list[0] || null : jobs.find((j) => j.id === selected) || list[0] || null;
+  const sel = list.find((j) => j.id === selected) || list[0] || null;
+  const allTicked = list.length > 0 && list.every((j) => checked.has(j.id));
+  const someTicked = list.some((j) => checked.has(j.id));
+
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    setChecked(new Set());
+  };
+  const changeTag = (next: string) => {
+    setTagFilter(next);
+    setChecked(new Set());
+  };
+  const clearFilters = () => {
+    changeQuery('');
+    changeTag('');
+  };
+  const changeSort = (next: SortKey) => {
+    setSort(next);
+    try {
+      localStorage.setItem('spool.listSort', next);
+    } catch {
+      // the choice simply won't survive a restart
+    }
+  };
+  const toggleChecked = (id: string) => {
+    setMenu(null);
+    setChecked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const toggleAllTicked = () => {
+    setMenu(null);
+    setChecked((prev) => {
+      const all = list.length > 0 && list.every((j) => prev.has(j.id));
+      const next = new Set(prev);
+      for (const j of list) {
+        if (all) next.delete(j.id);
+        else next.add(j.id);
+      }
+      return next;
+    });
+  };
+
+  async function performBulk(action: BulkAction, targets: Job[]) {
+    const ids = targets.map((j) => j.id);
+    if (action === 'remove') {
+      await api.remove(ids);
+      setChecked((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+      return;
+    }
+    const results = await Promise.allSettled(
+      ids.map((id) => {
+        if (action === 'pause') return api.pause(id);
+        if (action === 'resume') return api.resume(id);
+        if (action === 'cancel') return api.cancel(id);
+        return jobs.find((j) => j.id === id)?.status === 'scheduled' ? api.resume(id) : api.startNow(id);
+      }),
+    );
+    if (action === 'cancel') {
+      const done = ids.filter((_, i) => results[i].status === 'fulfilled');
+      setChecked((prev) => new Set([...prev].filter((id) => !done.includes(id))));
+    }
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+
+  function bulkAction(action: BulkAction) {
+    const targets = bulkTargets(action, ticked);
+    if (targets.length === 0) return;
+    if ((action === 'cancel' || action === 'remove') && needsBulkConfirm(action, targets)) {
+      setBulkConfirm({
+        action,
+        ids: targets.map((j) => j.id),
+        unfinished: targets.filter((j) => !['done', 'error', 'cancelled'].includes(j.status)).length,
+      });
+      return;
+    }
+    act(performBulk(action, targets), 'Those downloads could not be changed.');
+  }
+
+  function confirmBulk() {
+    if (!bulkConfirm) return;
+    const ids = new Set(bulkConfirm.ids);
+    const targets = jobs.filter((j) => ids.has(j.id));
+    if (targets.length === 0) {
+      setBulkConfirm(null);
+      return;
+    }
+    setBulkBusy(true);
+    act(
+      performBulk(bulkConfirm.action, targets).finally(() => {
+        setBulkBusy(false);
+        setBulkConfirm(null);
+      }),
+      'Those downloads could not be changed.',
+    );
+  }
 
   // The title row's one finding: what's moving, how long, and what needs you.
-  const moving = jobs.filter((j) => j.status === 'downloading' && j.size > 0);
+  const moving = jobs.filter((j) => j.status === 'downloading' || j.status === 'starting');
+  const sized = moving.every((j) => j.size > 0);
   const saving = jobs.filter((j) => j.status === 'saving').length;
   const left = moving.reduce((n, j) => n + Math.max(0, j.size - j.downloaded), 0);
   const rate = moving.reduce((n, j) => n + j.speed, 0);
@@ -229,15 +455,22 @@ export function MainWindow() {
 
   // Title bar: what's running overall, and quick controls for all of it.
   const running = jobs.filter(isRunning);
-  const pausedJobs = jobs.filter((j) => j.status === 'paused');
   const runningSize = running.reduce((n, j) => n + j.size, 0);
   const overall = runningSize > 0 ? running.reduce((n, j) => n + Math.min(j.downloaded, j.size), 0) / runningSize : 0;
-  const allLimited = running.length > 0 && running.every((j) => j.limitKbps > 0);
+  // (torrents have limits of their own, in Settings)
+  const limitable = running.filter((j) => j.engine !== 'torrent');
+  const allLimited = limitable.length > 0 && limitable.every((j) => j.limitKbps > 0);
   const [pinned, togglePinned] = usePinned();
-  const limitLabel = settings ? (settings.speedLimitKbps >= 1024 ? `${settings.speedLimitKbps / 1024} MB/s` : `${settings.speedLimitKbps} KB/s`) : '';
+  const limitLabel = settings ? limitText(settings.speedLimitKbps) : '';
 
   const streamTabs = (tabs || []).filter((t) => t.streams.length > 0).sort((a, b) => Number(b.active) - Number(a.active) || Number(b.audible) - Number(a.audible));
-  const askUpdate = Boolean(tools?.updateAvailable && !updatePromptDismissed && !tools.busy);
+  // "Not now" is remembered for that version; Settings still offers it.
+  const askUpdate = Boolean(tools?.updateAvailable && settings && settings.skippedYtdlpVersion !== tools.latestYtdlp && !updatePromptDismissed && (!tools.busy || busyUpdate));
+  const skipUpdate = () => {
+    if (busyUpdate) return;
+    setUpdatePromptDismissed(true);
+    if (tools?.latestYtdlp) act(api.patchSettings({ skippedYtdlpVersion: tools.latestYtdlp }));
+  };
 
   async function submitPaste(e: React.FormEvent, mode: 'video' | 'audio' = 'video') {
     e.preventDefault();
@@ -253,36 +486,79 @@ export function MainWindow() {
       await api.request({ url, mode });
       setPaste('');
     } catch (err) {
-      setPasteError(String(err));
+      setPasteError(errorText(err, 'The download could not be added.'));
     }
   }
 
   async function addTorrentFile() {
     const picked = await open({ multiple: false, filters: [{ name: 'Torrent file', extensions: ['torrent'] }] });
-    if (typeof picked === 'string') void api.request({ url: picked });
+    if (typeof picked === 'string') await api.request({ url: picked });
   }
 
   function primaryAction(j: Job): { label: string; due?: boolean; run: () => void } {
-    if (j.status === 'pending') return { label: 'Open', run: () => void api.openWindow(j.id) };
-    if (isRunning(j)) return { label: 'Pause', run: () => void api.pause(j.id) };
-    if (j.status === 'queued') return { label: 'Start now', run: () => void api.startNow(j.id) };
-    if (j.status === 'paused') return { label: 'Resume', due: true, run: () => void api.resume(j.id) };
-    if (j.status === 'scheduled') return { label: 'Edit time', run: () => void api.openWindow(j.id) };
+    if (j.status === 'pending') return { label: 'Open', run: () => act(api.openWindow(j.id)) };
+    if (isRunning(j)) return { label: 'Pause', run: () => act(api.pause(j.id)) };
+    if (j.status === 'queued') return { label: 'Start now', run: () => act(api.startNow(j.id)) };
+    if (j.status === 'paused') return { label: 'Resume', due: true, run: () => act(api.resume(j.id)) };
+    if (j.status === 'scheduled') return { label: 'Change time', run: () => act(api.openWindow(j.id)) };
     // offered only when a newer yt-dlp really exists; otherwise a failed download gets a plain Retry
     if (j.status === 'error' && j.needsUpdate && tools?.updateAvailable) return { label: 'Update & retry', due: true, run: () => setConfirmRetry(j) };
-    if (j.status === 'error' || j.status === 'cancelled') return { label: 'Retry', due: j.status === 'error', run: () => void api.resume(j.id) };
-    if (kindOf(j) === 'file') return { label: 'Open', run: () => void api.open(j.id) };
-    return { label: 'Play', run: () => void api.open(j.id) };
+    if (j.status === 'error' || j.status === 'cancelled') return { label: 'Retry', due: j.status === 'error', run: () => act(api.resume(j.id)) };
+    if (kindOf(j) === 'file') return { label: 'Open', run: () => act(api.open(j.id)) };
+    return { label: 'Play', run: () => act(api.open(j.id)) };
   }
+
+  // (a message about something in another section would only confuse here)
+  const go = (v: View) => {
+    setMenuError('');
+    setPasteError('');
+    openView(v);
+  };
+
+  const searching = query.trim().length > 0;
+  const hasFilters = searching || tagFilter !== '';
+  const countText = (noun: 'download' | 'torrent') => {
+    const plural = `${noun}s`;
+    return searching
+      ? `${list.length} of ${viewJobs.length} ${viewJobs.length === 1 ? noun : plural}`
+      : `${list.length} ${list.length === 1 ? noun : plural}`;
+  };
+  const downloadCount = countText('download');
+  const torrentCount = countText('torrent');
+  const bulkAllUnfinished = Boolean(bulkConfirm && bulkConfirm.unfinished === bulkConfirm.ids.length);
+  const labelJob = labelId ? (jobs.find((j) => j.id === labelId) ?? null) : null;
+  const listBar = (
+    <>
+      <ListToolbar
+        query={query}
+        onQuery={changeQuery}
+        sort={sort}
+        onSort={changeSort}
+        noun={view === 'torrents' ? 'torrents' : 'downloads'}
+        tag={tagFilter}
+        tags={availableTags}
+        onTag={changeTag}
+      />
+      {ticked.length > 0 && <BulkBar selected={ticked} onAction={bulkAction} onClear={() => setChecked(new Set())} />}
+    </>
+  );
 
   // Counts only on the queues that need you: paused (to resume) and failed (to retry).
   const nav = (v: View, icon: IconName, label: string, count?: number, act?: boolean) => (
-    <button key={v} aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
+    <button key={v} aria-current={categoryScope === null && view === v ? 'page' : undefined} onClick={() => go(v)}>
       <Icon name={icon} />
       <span className="lbl">{label}</span>
       {count ? <span className={`count num ${act ? 'act' : ''}`}>{count}</span> : null}
     </button>
   );
+
+  const openCategory = (name: string) => {
+    setMenuError('');
+    setPasteError('');
+    setView('all');
+    setCategoryScope(name);
+    setTagFilter('');
+  };
 
   return (
     <div className="shell">
@@ -291,34 +567,36 @@ export function MainWindow() {
         middle={
           <>
             {running.length > 0 && (
-              <button className="tb-chip num" onClick={() => setView('active')} title="Show what's downloading">
+              <button className="tb-chip num" onClick={() => openView('active')} title="Show what's downloading">
                 <span className="tb-meter">
                   <i style={{ width: `${Math.round(overall * 100)}%` }} />
                 </span>
                 {running.length} downloading{rate > 0 ? ` · ${speed(rate)}` : ''}
               </button>
             )}
-            {running.length > 0 && settings && (
+            {limitable.length > 0 && settings && (
               <button
                 className={`tb-chip ${allLimited ? 'lit' : ''}`}
-                onClick={() => running.forEach((j) => void api.setLimit(j.id, !allLimited))}
+                onClick={() => act(Promise.all(limitable.map((j) => api.setLimit(j.id, !allLimited))))}
                 title={allLimited ? 'Let these downloads go at full speed' : `Limit each running download to ${limitLabel}`}
               >
                 {allLimited ? `Limited to ${limitLabel}` : 'Full speed'}
               </button>
             )}
-            <button className="tb-chip" onClick={() => (extOnline ? setView('tabs') : void api.openStore())} title={extOnline ? 'The browser extension is connected' : 'Add the Spool extension to Chrome or Edge'}>
+            <button className="tb-chip" onClick={() => (extOnline ? openView('tabs') : act(api.openStore()))} title={extOnline ? 'The browser extension is connected' : 'Add the Spool extension to Chrome or Edge'}>
               <span className={`dot ${extOnline ? '' : 'off'}`} />
               {extOnline ? 'Browser connected' : 'Browser not connected'}
             </button>
+            {queueState.scheduleHeld && <span className="tb-chip lit" title="A pause window in the speed schedule is active">Quiet hours</span>}
+            {settings && <SpeedLimitControl settings={settings} onError={setMenuError} />}
           </>
         }
         actions={
           <>
-            {running.length > 0 ? (
-              <TbButton icon="pause" label="Pause all" onClick={() => running.forEach((j) => void api.pause(j.id))} />
-            ) : pausedJobs.length > 0 ? (
-              <TbButton icon="play" label="Resume all" onClick={() => pausedJobs.forEach((j) => void api.resume(j.id))} />
+            {queueState.manualHeld ? (
+              <TbButton icon="play" label="Resume all" onClick={() => act(api.resumeAllJobs(), 'The held downloads could not be resumed.')} />
+            ) : running.length > 0 ? (
+              <TbButton icon="pause" label="Pause all" onClick={() => act(api.pauseAllJobs(), 'The downloads could not be paused.')} />
             ) : null}
             <TbButton icon="pin" label={pinned ? 'Stop keeping on top' : 'Keep on top of other windows'} on={pinned} onClick={togglePinned} />
           </>
@@ -339,6 +617,32 @@ export function MainWindow() {
           {nav('file', 'files', 'Files')}
           {nav('audio', 'music', 'Music')}
           {nav('video', 'video', 'Videos')}
+          {(categoryOptions.length > 0 || uncategorisedCount > 0) && (
+            <>
+              <div className="navgroup">Categories</div>
+              {uncategorisedCount > 0 && (
+                <button aria-current={categoryScope === '' ? 'page' : undefined} onClick={() => openCategory('')}>
+                  <Icon name="tag" />
+                  <span className="lbl">Uncategorised</span>
+                  <span className="count num">{uncategorisedCount}</span>
+                </button>
+              )}
+              {categoryOptions.map((name) => (
+                <button
+                  key={name}
+                  aria-current={categoryScope !== null && categoryScope.toLowerCase() === name.toLowerCase() ? 'page' : undefined}
+                  title={name}
+                  onClick={() => openCategory(name)}
+                >
+                  <Icon name="tag" />
+                  <span className="lbl">{name}</span>
+                  <span className="count num">
+                    {visible.filter((j) => (j.category || '').toLowerCase() === name.toLowerCase()).length}
+                  </span>
+                </button>
+              ))}
+            </>
+          )}
           <div className="navgroup">Browser</div>
           {nav('tabs', 'tabs', 'Videos in my tabs')}
           {nav('grab', 'grab', 'Grab links')}
@@ -364,19 +668,43 @@ export function MainWindow() {
 
         <div className="scroll">
           <main className="canvas">
+            {pasteError && (
+              <div className="notice warn" role="alert">
+                <div className="txt">
+                  <b>{pasteError}</b>
+                </div>
+                <button className="btn text" onClick={() => setPasteError('')}>
+                  Dismiss
+                </button>
+              </div>
+            )}
+            {menuError && (
+              <div className="notice warn" role="alert">
+                <div className="txt">
+                  <b>{menuError}</b>
+                </div>
+                <button className="btn text" onClick={() => setMenuError('')}>
+                  Dismiss
+                </button>
+              </div>
+            )}
             {view === 'settings' ? (
-              settings && <SettingsView settings={settings} onChange={setSettings} tools={tools} extOnline={extOnline} />
+              settings && <SettingsView settings={settings} tools={tools} extOnline={extOnline} />
             ) : (
               <>
                 <div className="titlerow">
                   <div>
-                    <h1>{VIEW_TITLE[view]}</h1>
+                    <h1>{categoryScope !== null ? (categoryScope === '' ? 'Uncategorised' : categoryScope) : VIEW_TITLE[view]}</h1>
                     <p className="finding num">
                       {moving.length || saving ? (
                         <>
                           <b>{moving.length} downloading</b>
                           {saving ? `, ${saving} finishing` : ''}
-                          {moving.length ? ` · ${bytes(left)} left at ${speed(rate)}, about ${duration(rate > 0 ? left / rate : NaN)}` : ''}
+                          {moving.length && sized
+                            ? ` · ${bytes(left)} left${rate > 0 ? ` at ${speed(rate)}, about ${duration(left / rate)}` : ''}`
+                            : rate > 0
+                              ? ` · ${speed(rate)}`
+                              : ''}
                         </>
                       ) : scheduledNext ? (
                         <>Nothing downloading · next starts {clock(scheduledNext.startAt || 0)}</>
@@ -394,18 +722,18 @@ export function MainWindow() {
                   </div>
                   <div className="actions">
                     {view === 'torrents' && (
-                      <button className="btn" onClick={() => void addTorrentFile()} title="Pick a .torrent file to download">
+                      <button className="btn" onClick={() => act(addTorrentFile(), 'The torrent could not be added.')} title="Pick a .torrent file to download">
                         <Icon name="plus" />
                         Add .torrent file
                       </button>
                     )}
                     {view !== 'grab' && (
-                      <button className="btn" onClick={() => setView('grab')} title="List the files on a page open in your browser and pick which to download">
+                      <button className="btn" onClick={() => openView('grab')} title="List the files on a page open in your browser and pick which to download">
                         <Icon name="grab" />
                         Grab links
                       </button>
                     )}
-                    <button className="btn" onClick={() => void api.openFolder()}>
+                    <button className="btn" onClick={() => act(api.openFolder())}>
                       <Icon name="folder" />
                       Open folder
                     </button>
@@ -417,26 +745,6 @@ export function MainWindow() {
                 </div>
 
                 <UpdateNotices jobs={jobs} />
-                {pasteError && (
-                  <div className="notice warn" role="alert">
-                    <div className="txt">
-                      <b>{pasteError}</b>
-                    </div>
-                    <button className="btn text" onClick={() => setPasteError('')}>
-                      Dismiss
-                    </button>
-                  </div>
-                )}
-                {menuError && (
-                  <div className="notice warn" role="alert">
-                    <div className="txt">
-                      <b>{menuError}</b>
-                    </div>
-                    <button className="btn text" onClick={() => setMenuError('')}>
-                      Dismiss
-                    </button>
-                  </div>
-                )}
                 {tools?.checking && (
                   <div className="notice" role="status">
                     <span className="spin" />
@@ -457,7 +765,7 @@ export function MainWindow() {
                       </span>
                     </div>
                     {!tools.busy && (
-                      <button className="btn primary" onClick={() => void api.setupTools()}>
+                      <button className="btn primary" onClick={() => act(api.setupTools(), 'The setup did not finish.')}>
                         Set up now
                       </button>
                     )}
@@ -475,31 +783,53 @@ export function MainWindow() {
                 <div className={`cols ${view === 'tabs' || view === 'grab' || view === 'torrents' ? 'single' : ''}`}>
                   <div>
                     {view === 'torrents' ? (
-                      <TorrentsList
-                        jobs={list}
-                        selectedId={sel?.id ?? null}
-                        onSelect={setSelected}
-                        onMenu={(job, x, y) => {
-                          setSelected(job.id);
-                          setMenu({ id: job.id, x, y });
-                        }}
-                      />
+                      <>
+                        <div className="listhead">
+                          <h2>All torrents</h2>
+                          <div className="listtools">
+                            <span className="meta num">{torrentCount}</span>
+                          </div>
+                        </div>
+                        {listBar}
+                        {list.length === 0 && hasFilters && scopeJobs.length > 0 ? (
+                          <div className="empty">
+                            <b>{searching ? `No torrents match “${query.trim()}”` : `No torrents tagged “${tagFilter}”`}</b>
+                            <button className="btn sm" onClick={clearFilters}>
+                              {tagFilter ? 'Clear filters' : 'Clear search'}
+                            </button>
+                          </div>
+                        ) : (
+                          <TorrentsList
+                            jobs={list}
+                            selectedId={sel?.id ?? null}
+                            onSelect={setSelected}
+                            onError={setMenuError}
+                            checkedIds={checked}
+                            onToggleChecked={toggleChecked}
+                            onToggleAll={toggleAllTicked}
+                            onMenu={(job, x, y) => {
+                              setSelected(job.id);
+                              setMenu({ id: job.id, x, y });
+                            }}
+                          />
+                        )}
+                      </>
                     ) : view === 'grab' ? (
-                      <GrabTabsView tabs={tabs} extOnline={extOnline} />
+                      <GrabTabsView tabs={tabs} extOnline={extOnline} act={act} />
                     ) : view === 'tabs' ? (
-                      <TabsView tabs={tabs} extOnline={extOnline} />
+                      <TabsView tabs={tabs} extOnline={extOnline} request={request} act={act} />
                     ) : (
                       <>
-                        {view === 'all' && streamTabs.length > 0 && <BrowserStrip tabs={streamTabs.slice(0, 3)} total={streamTabs.length} onMore={() => setView('tabs')} />}
+                        {view === 'all' && categoryScope === null && streamTabs.length > 0 && <BrowserStrip tabs={streamTabs.slice(0, 3)} total={streamTabs.length} request={request} onMore={() => openView('tabs')} />}
                         <div className="listhead">
-                          <h2>{view === 'all' ? 'All downloads' : VIEW_TITLE[view]}</h2>
+                          <h2>{categoryScope !== null ? (categoryScope === '' ? 'Uncategorised' : categoryScope) : view === 'all' ? 'All downloads' : VIEW_TITLE[view]}</h2>
                           <div className="listtools">
-                            <span className="meta num">{list.length} {list.length === 1 ? 'download' : 'downloads'} · newest first</span>
+                            <span className="meta num">{downloadCount}</span>
                             {finishedHere.length > 0 && (
                               <button
                                 className="btn sm"
                                 title="Take saved, failed and cancelled downloads off this list. The files stay in your folder."
-                                onClick={() => void api.remove(finishedHere.map((j) => j.id))}
+                                onClick={() => act(api.remove(finishedHere.map((j) => j.id)))}
                               >
                                 <Icon name="check" />
                                 Clear finished ({finishedHere.length})
@@ -507,17 +837,37 @@ export function MainWindow() {
                             )}
                           </div>
                         </div>
+                        {listBar}
                         {list.length === 0 ? (
-                          <div className="empty">
-                            <b>{view === 'all' ? 'No downloads yet' : `Nothing here`}</b>
-                            {view === 'all'
-                              ? 'Paste any link above, or let your browser hand over a download.'
-                              : 'Downloads show up here when they reach this state.'}
-                          </div>
+                          hasFilters && scopeJobs.length > 0 ? (
+                            <div className="empty">
+                              <b>{searching ? `No downloads match “${query.trim()}”` : `No downloads tagged “${tagFilter}”`}</b>
+                              <button className="btn sm" onClick={clearFilters}>
+                                {tagFilter ? 'Clear filters' : 'Clear search'}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="empty">
+                              <b>{categoryScope !== null ? 'Nothing here' : view === 'all' ? 'No downloads yet' : `Nothing here`}</b>
+                              {categoryScope !== null
+                                ? 'Downloads show up here when they have this label.'
+                                : view === 'all'
+                                  ? 'Paste any link above, or let your browser hand over a download.'
+                                  : 'Downloads show up here when they reach this state.'}
+                            </div>
+                          )
                         ) : (
                           <table className="list">
                             <thead>
                               <tr>
+                                <th className="checkcol">
+                                  <TriStateCheckbox
+                                    checked={allTicked}
+                                    indeterminate={someTicked && !allTicked}
+                                    onChange={toggleAllTicked}
+                                    label="Select all shown downloads"
+                                  />
+                                </th>
                                 <th>Name</th>
                                 <th className="num c-size">Size</th>
                                 <th className="num c-time">Time left</th>
@@ -532,17 +882,28 @@ export function MainWindow() {
                                 return (
                                   <tr
                                     key={j.id}
-                                    className={`row ${sel?.id === j.id ? 'sel' : ''}`}
+                                    className={`row ${sel?.id === j.id ? 'sel' : ''} ${checked.has(j.id) ? 'checked' : ''}`}
                                     tabIndex={0}
                                     onClick={() => setSelected(j.id)}
-                                    onDoubleClick={() => void api.openWindow(j.id)}
+                                    onDoubleClick={() => act(api.openWindow(j.id))}
                                     onContextMenu={(e) => {
                                       e.preventDefault();
                                       setSelected(j.id);
                                       setMenu({ id: j.id, x: e.clientX, y: e.clientY + 4 });
                                     }}
-                                    onKeyDown={(e) => e.key === 'Enter' && void api.openWindow(j.id)}
+                                    onKeyDown={(e) => e.key === 'Enter' && e.target === e.currentTarget && act(api.openWindow(j.id))}
                                   >
+                                    <td
+                                      className="checkcol"
+                                      onClick={(e) => e.stopPropagation()}
+                                      onDoubleClick={(e) => e.stopPropagation()}
+                                    >
+                                      <TriStateCheckbox
+                                        checked={checked.has(j.id)}
+                                        onChange={() => toggleChecked(j.id)}
+                                        label={`Select ${displayName(j)}`}
+                                      />
+                                    </td>
                                     <td>
                                       <div className="who">
                                         <Thumb job={j} />
@@ -558,7 +919,7 @@ export function MainWindow() {
                                     <td className="num two c-time">
                                       <TimeCell job={j} />
                                     </td>
-                                    <td className="act">
+                                    <td className="act" onDoubleClick={(e) => e.stopPropagation()}>
                                       <div>
                                         <button
                                           className={`btn sm ${a.due ? 'due' : ''}`}
@@ -596,14 +957,13 @@ export function MainWindow() {
                       <TorrentPanel
                         job={sel}
                         settings={settings}
-                        onSettings={setSettings}
                         editTrackersRequest={trackerEdit?.id === sel.id ? trackerEdit.nonce : undefined}
                         onEditTrackersConsumed={() => setTrackerEdit(null)}
                       />
                     </section>
                   )}
                   {view !== 'tabs' && view !== 'grab' && view !== 'torrents' && sel && (
-                    <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} />
+                    <Rail job={sel} updateReady={Boolean(tools?.updateAvailable)} onRetryUpdate={() => setConfirmRetry(sel)} act={act} />
                   )}
                 </div>
               </>
@@ -622,10 +982,13 @@ export function MainWindow() {
             close={() => setMenu(null)}
             onError={(message) => setMenuError(message)}
             onEditTrackers={openTrackers}
+            onEditLabels={(j) => setLabelId(j.id)}
             onConfirmDelete={(j) => setConfirmDelete(j)}
           />
         ) : null;
       })()}
+
+      {labelJob && <LabelsDialog job={labelJob} categories={categoryOptions} close={() => setLabelId(null)} />}
 
       {confirmDelete && (
         <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="del-h">
@@ -635,7 +998,7 @@ export function MainWindow() {
               Remove “{displayName(confirmDelete)}” and delete its downloaded files? This cannot be undone.
             </p>
             <div className="buttons">
-              <button className="btn" disabled={deleting} onClick={() => setConfirmDelete(null)}>
+              <button className="btn" autoFocus disabled={deleting} onClick={() => setConfirmDelete(null)}>
                 Cancel
               </button>
               <span className="spacer" />
@@ -665,6 +1028,46 @@ export function MainWindow() {
         </div>
       )}
 
+      {bulkConfirm && (
+        <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="bulk-h">
+          <div className="dialog" onKeyDown={keepDialogFocus}>
+            <h2 id="bulk-h">
+              {bulkConfirm.action === 'cancel'
+                ? bulkConfirm.ids.length === 1
+                  ? 'Cancel this download?'
+                  : `Cancel ${bulkConfirm.ids.length} downloads?`
+                : bulkConfirm.ids.length === 1
+                  ? 'Remove this download from the list?'
+                  : `Remove ${bulkConfirm.ids.length} downloads from the list?`}
+            </h2>
+            <p>
+              {bulkConfirm.action === 'cancel'
+                ? 'These downloads will be cancelled and any unfinished progress may be lost. Completed files already saved stay in your folder.'
+                : bulkAllUnfinished
+                  ? bulkConfirm.ids.length === 1
+                    ? 'This download is unfinished. Removing it will cancel it and its progress may be lost. Files already saved stay in your folder.'
+                    : 'These downloads are unfinished. Removing them will cancel those downloads and their progress may be lost. Completed files already saved stay in your folder.'
+                  : 'Some of these are unfinished. Removing them will cancel those downloads and their progress may be lost. Completed files already saved stay in your folder.'}
+            </p>
+            <div className="buttons">
+              <button className="btn" autoFocus disabled={bulkBusy} onClick={() => setBulkConfirm(null)}>
+                Back
+              </button>
+              <span className="spacer" />
+              <button className="btn text danger" disabled={bulkBusy} onClick={confirmBulk}>
+                {bulkBusy
+                  ? bulkConfirm.action === 'remove'
+                    ? 'Removing…'
+                    : 'Cancelling…'
+                  : bulkConfirm.action === 'remove'
+                    ? 'Remove from list'
+                    : 'Cancel downloads'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {askUpdate && tools && (
         <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="upd-h">
           <div className="dialog">
@@ -674,7 +1077,7 @@ export function MainWindow() {
             </p>
             <p>Update it now? It takes a few seconds and doesn't touch your downloads.</p>
             <div className="buttons">
-              <button className="btn text" onClick={() => setUpdatePromptDismissed(true)}>
+              <button className="btn text" autoFocus disabled={busyUpdate} onClick={skipUpdate}>
                 Not now
               </button>
               <button
@@ -682,10 +1085,13 @@ export function MainWindow() {
                 disabled={busyUpdate}
                 onClick={() => {
                   setBusyUpdate(true);
-                  void api.updateTools().finally(() => {
-                    setBusyUpdate(false);
-                    setUpdatePromptDismissed(true);
-                  });
+                  act(
+                    api.updateTools().finally(() => {
+                      setBusyUpdate(false);
+                      setUpdatePromptDismissed(true);
+                    }),
+                    'yt-dlp could not be updated.'
+                  );
                 }}
               >
                 {busyUpdate ? 'Updating…' : 'Update'}
@@ -704,7 +1110,7 @@ export function MainWindow() {
               Spool will update yt-dlp{tools?.latestYtdlp ? ` to ${tools.latestYtdlp}` : ''} and then start this download again.
             </p>
             <div className="buttons">
-              <button className="btn text" onClick={() => setConfirmRetry(null)}>
+              <button className="btn text" autoFocus onClick={() => setConfirmRetry(null)}>
                 Not now
               </button>
               <button
@@ -712,7 +1118,7 @@ export function MainWindow() {
                 onClick={() => {
                   const id = confirmRetry.id;
                   setConfirmRetry(null);
-                  void api.updateAndRetry(id);
+                  act(api.updateAndRetry(id), 'yt-dlp could not be updated.');
                 }}
               >
                 Update and retry
@@ -728,8 +1134,7 @@ export function MainWindow() {
 
 function RowMiddle({ job: j }: { job: Job }) {
   const site = host(j.pageUrl || j.url);
-  const opt = j.options.find((o) => o.id === j.optionId);
-  const what = opt ? opt.label : j.mode === 'audio' ? `Audio only · ${(j.audioFormat || 'mp3').toUpperCase()}` : formatLabel(j.format);
+  const what = jobTypeText(j);
   if (isRunning(j)) {
     const busy = !(j.size > 0) || j.status === 'saving' || j.status === 'starting';
     return (
@@ -792,11 +1197,13 @@ function SizeCell({ job: j }: { job: Job }) {
         <div className="lo">of {bytes(j.size)}</div>
       </>
     );
-  return <>{j.size ? bytes(j.size) : <span className="lo">—</span>}</>;
+  // (a size nobody told: at least what has arrived so far)
+  const known = j.size || j.downloaded;
+  return <>{known ? bytes(known) : <span className="lo">—</span>}</>;
 }
 
 function TimeCell({ job: j }: { job: Job }) {
-  if (j.status === 'downloading' && j.speed > 0)
+  if (j.status === 'downloading' && (j.speed > 0 || j.downloaded > 0))
     return (
       <>
         {duration(timeLeft(j))}
@@ -810,22 +1217,25 @@ function TimeCell({ job: j }: { job: Job }) {
   if (j.status === 'scheduled') return <span className="pill neu">{clock(j.startAt || 0)}</span>;
   if (j.status === 'error') return <span className="pill neg">Failed</span>;
   if (j.status === 'cancelled') return <span className="lo">Cancelled</span>;
-  return <span className="lo">Saved {new Date(j.finishedAt || j.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>;
+  return <span className="lo">{clock(j.finishedAt || j.startedAt)}</span>;
 }
 
-function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: boolean; onRetryUpdate: () => void }) {
+type Act = (p: Promise<unknown>, fallback?: string) => void;
+
+function Rail({ job: j, updateReady, onRetryUpdate, act }: { job: Job; updateReady: boolean; onRetryUpdate: () => void; act: Act }) {
   const kind = kindOf(j);
   const opt = j.options.find((o) => o.id === j.optionId);
   const pct = j.size ? Math.min(1, j.downloaded / j.size) : j.status === 'done' ? 1 : 0;
   return (
     <aside className="panel rail" aria-label="Selected download">
-      {j.thumbnail ? <img className="hero" src={j.thumbnail} alt="" /> : <FileTile ext={extOf(j)} className="heroft" big />}
+      <Thumb job={j} className="hero" big />
       <div className="nm">{displayName(j)}</div>
       <div className="sub">
         {host(j.pageUrl || j.url)}
         {opt ? ` · ${opt.label}` : ''}
         {j.duration ? ` · ${duration(j.duration)}` : ''}
       </div>
+      <LabelChips job={j} />
       {(j.size > 0 || isRunning(j)) && j.status !== 'pending' && (
         <>
           <div className="big num">
@@ -858,7 +1268,7 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
             <dd>{duration(timeLeft(j))}</dd>
           </div>
         )}
-        {kind === 'file' && j.status !== 'done' && (
+        {kind === 'file' && j.engine === 'http' && j.status !== 'done' && (
           <div>
             <dt>Can resume</dt>
             <dd>{j.resumable ? 'Yes' : 'No, starts over'}</dd>
@@ -867,15 +1277,15 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
       </dl>
       <div className="railacts">
         {isRunning(j) ? (
-          <button className="btn" onClick={() => void api.pause(j.id)}>
+          <button className="btn" onClick={() => act(api.pause(j.id))}>
             Pause
           </button>
         ) : j.status === 'queued' ? (
-          <button className="btn" onClick={() => void api.startNow(j.id)}>
+          <button className="btn" onClick={() => act(api.startNow(j.id))}>
             Start now
           </button>
         ) : j.status === 'paused' || (j.status === 'error' && !(j.needsUpdate && updateReady)) || j.status === 'cancelled' ? (
-          <button className="btn" onClick={() => void api.resume(j.id)}>
+          <button className="btn" onClick={() => act(api.resume(j.id))}>
             {j.status === 'paused' ? 'Resume' : 'Retry'}
           </button>
         ) : j.status === 'error' ? (
@@ -883,15 +1293,15 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
             Update &amp; retry
           </button>
         ) : j.status === 'done' ? (
-          <button className="btn" onClick={() => void api.open(j.id)}>
+          <button className="btn" onClick={() => act(api.open(j.id))}>
             {kind === 'file' ? 'Open' : 'Play'}
           </button>
         ) : (
-          <button className="btn" onClick={() => void api.openWindow(j.id)}>
+          <button className="btn" onClick={() => act(api.openWindow(j.id))}>
             Open window
           </button>
         )}
-        <button className="btn" onClick={() => void api.show(j.id)}>
+        <button className="btn" onClick={() => act(api.show(j.id))}>
           Open folder
         </button>
       </div>
@@ -899,7 +1309,7 @@ function Rail({ job: j, updateReady, onRetryUpdate }: { job: Job; updateReady: b
   );
 }
 
-function BrowserStrip({ tabs, total, onMore }: { tabs: Tab[]; total: number; onMore: () => void }) {
+function BrowserStrip({ tabs, total, onMore, request }: { tabs: Tab[]; total: number; onMore: () => void; request: (r: StartRequest) => void }) {
   return (
     <section className="panel" aria-labelledby="tabs-h">
       <div className="head">
@@ -929,11 +1339,11 @@ function BrowserStrip({ tabs, total, onMore }: { tabs: Tab[]; total: number; onM
                   {t.streams.length > 1 ? ` · ${t.streams.length} found` : ''}
                 </div>
                 <div className="chips">
-                  <button className="chip solid" onClick={() => void api.request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, thumbnail: pic })}>
+                  <button className="chip solid" onClick={() => request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, thumbnail: pic })}>
                     {audioFile ? 'Save' : 'Video'}
                   </button>
                   {!audioFile && (
-                    <button className="chip" onClick={() => void api.request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, mode: 'audio', thumbnail: pic })}>
+                    <button className="chip" onClick={() => request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, mode: 'audio', thumbnail: pic })}>
                       Audio
                     </button>
                   )}
@@ -948,7 +1358,7 @@ function BrowserStrip({ tabs, total, onMore }: { tabs: Tab[]; total: number; onM
 }
 
 /** Grab links: the pages open in the browser, each with a button that lists its files. */
-function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean }) {
+function GrabTabsView({ tabs, extOnline, act }: { tabs: Tab[] | null; extOnline: boolean; act: Act }) {
   const [opening, setOpening] = useState<number | null>(null);
   const [failed, setFailed] = useState<Record<number, string>>({});
   useEffect(
@@ -973,10 +1383,10 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
           <b>Connect your browser</b>
           Grab links reads the pages open in Chrome or Edge, so it needs the Spool extension. Add it from the Chrome Web Store, then come back here.
           <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-            <button className="btn primary" onClick={() => void api.openStore()}>
+            <button className="btn primary" onClick={() => act(api.openStore())}>
               Open the Chrome Web Store
             </button>
-            <button className="btn" onClick={() => void api.openExtensionFolder()}>
+            <button className="btn" onClick={() => act(api.openExtensionFolder())}>
               Show the full version's folder
             </button>
           </div>
@@ -992,7 +1402,10 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
       return next;
     });
     setOpening(t.tabId);
-    void api.grabTab(t.tabId);
+    void api.grabTab(t.tabId).catch((e) => {
+      setOpening(null);
+      setFailed((f) => ({ ...f, [t.tabId]: errorText(e, 'The page could not be read.') }));
+    });
   };
   return (
     <div className="stack">
@@ -1033,7 +1446,7 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
                 </td>
                 <td className="act">
                   <div>
-                    <button className="btn text sm" onClick={() => void api.focusTab(t.tabId)}>
+                    <button className="btn text sm" onClick={() => act(api.focusTab(t.tabId))}>
                       Go to tab
                     </button>
                     <button className={`btn sm ${t.active ? 'primary' : ''}`} disabled={opening === t.tabId} onClick={() => grab(t)}>
@@ -1050,7 +1463,7 @@ function GrabTabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: bool
   );
 }
 
-function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean }) {
+function TabsView({ tabs, extOnline, request, act }: { tabs: Tab[] | null; extOnline: boolean; request: (r: StartRequest) => void; act: Act }) {
   if (!extOnline && !tabs) {
     return (
       <div className="stack">
@@ -1058,10 +1471,10 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
           <b>Connect your browser</b>
           Add the Spool extension to Chrome, Edge or Brave from the Chrome Web Store. For YouTube, Instagram and the other big video sites, load the full version from its folder instead, in your browser's extensions page with Developer mode on.
           <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
-            <button className="btn primary" onClick={() => void api.openStore()}>
+            <button className="btn primary" onClick={() => act(api.openStore())}>
               Open the Chrome Web Store
             </button>
-            <button className="btn" onClick={() => void api.openExtensionFolder()}>
+            <button className="btn" onClick={() => act(api.openExtensionFolder())}>
               Show the full version's folder
             </button>
           </div>
@@ -1087,10 +1500,10 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.title}</span>
             </h2>
             <span style={{ display: 'flex', gap: 6, flex: 'none' }}>
-              <button className="chip" onClick={() => void api.focusTab(t.tabId)}>
+              <button className="chip" onClick={() => act(api.focusTab(t.tabId))}>
                 Go to tab
               </button>
-              <button className="chip" onClick={() => void api.rescanTab(t.tabId)}>
+              <button className="chip" onClick={() => act(api.rescanTab(t.tabId))}>
                 Scan again
               </button>
             </span>
@@ -1107,11 +1520,11 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
                     <div className="sub">{kind}</div>
                   </div>
                   <div className="chips" style={{ flexWrap: 'nowrap' }}>
-                    <button className="chip solid" onClick={() => void api.request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, thumbnail: s.thumbnail })}>
+                    <button className="chip solid" onClick={() => request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, thumbnail: s.thumbnail })}>
                       {audioFile ? 'Save' : 'Video'}
                     </button>
                     {!audioFile && (
-                      <button className="chip" onClick={() => void api.request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, mode: 'audio', thumbnail: s.thumbnail })}>
+                      <button className="chip" onClick={() => request({ url: s.url, title: s.title || t.title, format: s.format, pageUrl: s.pageUrl || t.url, tabId: t.tabId, mode: 'audio', thumbnail: s.thumbnail })}>
                         Audio
                       </button>
                     )}
@@ -1137,7 +1550,7 @@ function TabsView({ tabs, extOnline }: { tabs: Tab[] | null; extOnline: boolean 
               {/youtube\.com$|youtu\.be$/i.test(host(t.url)) ? (
                 <span className="sub">Open a video to download it</span>
               ) : (
-                <button className="chip" onClick={() => void api.request({ url: t.url, title: t.title, format: 'PAGE', pageUrl: t.url, tabId: t.tabId })}>
+                <button className="chip" onClick={() => request({ url: t.url, title: t.title, format: 'PAGE', pageUrl: t.url, tabId: t.tabId })}>
                   Try this page
                 </button>
               )}
