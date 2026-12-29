@@ -11,7 +11,7 @@ use crate::ext::pipe_name;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, WriteHalf};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 #[cfg(windows)]
 type Conn = tokio::net::windows::named_pipe::NamedPipeClient;
@@ -48,7 +48,7 @@ async fn relay() {
     });
 
     // Messages from the browser.
-    let (inbox_tx, mut inbox) = unbounded_channel::<String>();
+    let (inbox_tx, inbox) = unbounded_channel::<String>();
     tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
         loop {
@@ -66,9 +66,17 @@ async fn relay() {
         }
     });
 
-    let name = pipe_name();
+    relay_between(pipe_name(), inbox, to_browser).await;
+}
+
+/// Passes messages between the browser and the app listening on `name`, until the browser
+/// closes the connection.
+async fn relay_between(name: String, mut inbox: UnboundedReceiver<String>, to_browser: UnboundedSender<String>) {
     let mut pipe: Option<WriteHalf<Conn>> = None;
     let mut queue: Vec<String> = Vec::new();
+    // The extension says hello (its version, how it was added) once, often before the app runs.
+    // It is kept, and passed on each time the app starts.
+    let mut hello = json!({ "type": "hello" }).to_string();
     let mut launched: Option<Instant> = None;
     let (gone_tx, mut gone) = unbounded_channel::<()>();
     let mut tick = tokio::time::interval(Duration::from_millis(700));
@@ -77,14 +85,18 @@ async fn relay() {
         tokio::select! {
             msg = inbox.recv() => {
                 let Some(text) = msg else { break }; // the browser closed the connection
+                let v: Value = serde_json::from_str(&text).unwrap_or_default();
+                let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
+                if kind == "hello" {
+                    hello = text.clone();
+                }
                 if let Some(w) = pipe.as_mut() {
                     if w.write_all(format!("{text}\n").as_bytes()).await.is_ok() {
                         continue;
                     }
                     pipe = None;
                 }
-                let v: Value = serde_json::from_str(&text).unwrap_or_default();
-                match v.get("type").and_then(Value::as_str).unwrap_or("") {
+                match kind {
                     "hello" | "ping" => {
                         let _ = to_browser.send(json!({ "type": "offline", "requestId": v.get("requestId") }).to_string());
                     }
@@ -102,7 +114,7 @@ async fn relay() {
             _ = tick.tick(), if pipe.is_none() => {
                 if let Some(client) = connect(&name).await {
                     let (reader, mut writer) = tokio::io::split(client);
-                    let mut first = vec![json!({ "type": "hello" }).to_string()];
+                    let mut first = vec![hello.clone()];
                     first.append(&mut queue);
                     let mut ok = true;
                     for m in first {
@@ -184,4 +196,78 @@ fn launch_app() {
         });
     }
     let _ = cmd.spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HELLO: &str = r#"{"type":"hello","version":"9.8.7","installType":"development"}"#;
+
+    fn test_channel(test: &str) -> String {
+        let id = format!("spool-relay-{test}-{}", std::process::id());
+        #[cfg(windows)]
+        return format!(r"\\.\pipe\{id}");
+        #[cfg(unix)]
+        return std::env::temp_dir().join(id).display().to_string();
+    }
+
+    /// Stands in for the app: listens on the channel and returns the relay's connection.
+    #[cfg(windows)]
+    async fn app_starts(name: &str) -> tokio::net::windows::named_pipe::NamedPipeServer {
+        let server = tokio::net::windows::named_pipe::ServerOptions::new().create(name).unwrap();
+        server.connect().await.unwrap();
+        server
+    }
+
+    #[cfg(unix)]
+    async fn app_starts(name: &str) -> tokio::net::UnixStream {
+        let _ = std::fs::remove_file(name);
+        let listener = tokio::net::UnixListener::bind(name).unwrap();
+        let (stream, _) = listener.accept().await.unwrap();
+        let _ = std::fs::remove_file(name);
+        stream
+    }
+
+    async fn soon<T>(what: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(10), what).await.expect("nothing arrived within 10 seconds")
+    }
+
+    fn version(line: &str) -> String {
+        let v: Value = serde_json::from_str(line).unwrap();
+        v["version"].as_str().unwrap_or("").to_string()
+    }
+
+    #[tokio::test]
+    async fn app_started_after_the_browser_learns_the_extension_version() {
+        let name = test_channel("late");
+        let (browser, inbox) = unbounded_channel();
+        let (to_browser, mut replies) = unbounded_channel();
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser));
+
+        browser.send(HELLO.to_string()).unwrap();
+        assert!(soon(replies.recv()).await.unwrap().contains("offline"));
+
+        let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
+        let first = soon(lines.next_line()).await.unwrap().unwrap();
+        assert_eq!(version(&first), "9.8.7", "the app was sent {first}");
+    }
+
+    #[tokio::test]
+    async fn restarted_app_learns_the_extension_version_again() {
+        let name = test_channel("restart");
+        let (browser, inbox) = unbounded_channel();
+        let (to_browser, mut replies) = unbounded_channel();
+        tokio::spawn(relay_between(name.clone(), inbox, to_browser));
+
+        let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
+        browser.send(HELLO.to_string()).unwrap();
+        while version(&soon(lines.next_line()).await.unwrap().unwrap()) != "9.8.7" {}
+        drop(lines); // the app quits
+        assert!(soon(replies.recv()).await.unwrap().contains("offline"));
+
+        let mut lines = BufReader::new(soon(app_starts(&name)).await).lines();
+        let first = soon(lines.next_line()).await.unwrap().unwrap();
+        assert_eq!(version(&first), "9.8.7", "the app was sent {first}");
+    }
 }

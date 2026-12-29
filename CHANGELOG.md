@@ -2,6 +2,10 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
+## Unreleased
+
+- **Outdated extension notice.** Spool now always learns which version of the browser extension you have, also when it starts after the browser. So the notice about an outdated copy loaded from a folder no longer goes missing.
+
 ## 1.1.0
 
 Finding, sorting and labelling downloads, speed limits that follow the clock, and a long list of fixes.
