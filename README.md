@@ -17,7 +17,7 @@
 
 ## What it does
 
-- **Catches your browser's downloads.** Chrome, Edge and Brave hand every file to Spool. Hold Alt while you click to let the browser keep one, or switch catching off for a site.
+- **Catches your browser's downloads.** While Spool is running, Chrome, Edge and Brave hand every file to it. Hold Alt while you click to let the browser keep one, or switch catching off for a site.
 - **Up to 32 connections at once.** Plain files are split into parts that download side by side (16 by default, 1 to 32), with an optional speed limit.
 - **Stops where you stop.** Pause a download, quit Spool, restart the PC: each part carries on from the byte it reached.
 - **Videos and audio from YouTube and 1000+ sites**, through [yt-dlp](https://github.com/yt-dlp/yt-dlp), with the quality list and real sizes before you start. Streams (HLS and DASH) are joined into one MP4 by [ffmpeg](https://ffmpeg.org).

@@ -10,7 +10,7 @@ ON ANY PAGE WITH A VIDEO
 A small bar sits on the player: Download saves the video, Audio saves only the sound. The toolbar popup lists every video and stream it found on the page, with sizes where it knows them.
 
 YOUR BROWSER'S DOWNLOADS, BETTER
-With Spool for Windows installed, the files you download in the browser go to Spool instead:
+While Spool for Windows is running, the files you download in the browser go to Spool instead:
 • up to 32 connections at once, with an optional speed limit
 • pause and resume, even after a restart
 • a window for each download: name, folder, size and connections before it starts, then its progress

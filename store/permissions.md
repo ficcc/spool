@@ -13,7 +13,7 @@ To know which tab a found video belongs to, show that tab's title and site icon 
 To keep the person's choices (whether the player button shows, which sites keep their own downloads) and, in session storage, the list of videos found on open tabs and recent downloads.
 
 **downloads**
-To take over a file download the browser starts and hand it to the Spool app (the browser's copy is cancelled only once the app is receiving the file), and to save plain videos through the browser when the app isn't installed.
+To take over a file download the browser starts and hand it to the Spool app (the browser's copy is cancelled only once the app is receiving the file; if the browser is set to ask where to save each file, that question waits meanwhile), and to save plain videos through the browser when the app isn't installed.
 
 **downloads.ui**
 To show one download popup instead of two. While the Spool app is running and catching downloads, its own window shows the download, so the browser's download popup is hidden. It is shown again as soon as the app closes or catching is switched off.

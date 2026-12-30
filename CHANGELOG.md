@@ -2,9 +2,11 @@
 
 Each release's notes are taken from its section here by the release workflow.
 
-## Unreleased
+## 1.1.1
 
-- **One popup per download.** While Spool is running and catching downloads, only Spool's window opens and the browser's own download popup stays hidden. That covers every download in that browser profile, so files the browser keeps (a site you switched off, or Alt-click) are listed on its downloads page (Ctrl+J). It needs the new version of the extension. If your browser is set to ask where to save each file, its Save As window waits too: it opens only if the file goes back to the browser, or if Spool's window is still waiting for your answer after 15 seconds.
+Torrents that would not start, and two download popups where there should be one. The popup fixes need this version of the browser extension too.
+
+- **One popup per download.** While Spool is running and catching downloads, only Spool's window opens and the browser's own download popup stays hidden. That covers every download in that browser profile, so files the browser keeps (a site you switched off, or Alt-click) are listed on its downloads page (Ctrl+J). If your browser is set to ask where to save each file, its Save As window waits too: it opens only if the file goes back to the browser, or if Spool's window is still waiting for your answer after 15 seconds.
 - **A closed Spool stays closed.** When Spool isn't running, the browser downloads as usual and no longer starts Spool. If you quit Spool while its window is still asking, the browser finishes the file.
 - **Closing the window means no.** Closing Spool's window without pressing Start now cancels the download. Before, the browser quietly downloaded the file anyway.
 - **Stuck downloads.** Catching the same file twice, or a file with a stray `%` in its address, no longer leaves a paused copy behind in the browser.
