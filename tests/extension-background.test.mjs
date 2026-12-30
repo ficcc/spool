@@ -29,6 +29,7 @@ function start({ session = {}, enableFails = false } = {}) {
   });
   b.created = event();
   b.message = event();
+  b.naming = event();
   const noop = () => new Proxy(function () {}, { get: (_t, k) => (k === 'then' ? undefined : noop()), apply: () => Promise.resolve(undefined) });
   const chrome = {
     runtime: {
@@ -41,7 +42,7 @@ function start({ session = {}, enableFails = false } = {}) {
       },
     },
     downloads: {
-      onCreated: b.created, onChanged: event(), onDeterminingFilename: event(),
+      onCreated: b.created, onChanged: event(), onDeterminingFilename: b.naming,
       pause: act('pause', ['running'], 'paused'),
       resume: act('resume', ['paused'], 'running'),
       cancel: act('cancel', ['paused', 'running'], 'cancelled'),
@@ -81,6 +82,14 @@ function start({ session = {}, enableFails = false } = {}) {
     b.created.fire({ id, url, finalUrl: url, state: 'in_progress', filename: '', totalBytes: 100, referrer: '' });
     await b.wait();
     return b.downloads.get(id);
+  };
+  /** The browser is about to name the file (and to ask where to save it, if it is set to). */
+  b.name = async (id) => {
+    const n = { asked: false };
+    const held = b.naming.fire({ id, filename: `${id}.bin` }, () => { n.asked = true; }).includes(true);
+    if (!held) n.asked = true;
+    await b.wait();
+    return n;
   };
   b.requests = () => b.sent.filter((m) => m.type === 'download');
   b.accept = async (jobId) => { await b.wait(500); await b.app({ type: 'started', requestId: b.requests().at(-1).requestId, ok: true, jobId, pending: true }); };
@@ -338,4 +347,41 @@ test('a skipped site stays with the browser', async () => {
   await b.wait(500);
   expect(d.log).toEqual([]);
   expect(b.requests()).toEqual([]);
+});
+
+test('the browser does not ask where to save a file while Spool is taking it', async () => {
+  const b = start();
+  await b.spoolRuns();
+  await b.download(1);
+  const n = await b.name(1);
+  await b.accept('j1');
+  await b.app({ type: 'jobs', jobs: [{ id: 'j1', status: 'downloading', downloaded: 5 }] });
+  await b.wait(3000);
+  expect(n.asked).toBe(false);
+});
+
+test('the browser asks where to save a file it gets back', async () => {
+  const b = start();
+  await b.spoolRuns();
+  await b.download(1);
+  const n = await b.name(1);
+  await b.accept('j1');
+  expect(n.asked).toBe(false);
+  await b.app({ type: 'offline' });
+  expect(n.asked).toBe(true);
+});
+
+test('the browser asks as usual about files Spool leaves alone', async () => {
+  const b = start();
+  await b.app({ type: 'offline' });
+  await b.wait(2000);
+  await b.download(1);
+  expect((await b.name(1)).asked).toBe(true);
+  await b.spoolRuns();
+  await b.settings(true, ['files.test']);
+  await b.download(2);
+  expect((await b.name(2)).asked).toBe(true);
+  await b.settings(true, []);
+  await b.download(3, { is: 'complete' });
+  expect((await b.name(3)).asked).toBe(true);
 });

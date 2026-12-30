@@ -6,6 +6,7 @@ use crate::torrent_map;
 use crate::util::{clean_name, data_dir};
 use anyhow::{bail, Context, Result};
 use librqbit::limits::LimitsConfig;
+use librqbit::dht::{DhtPersistenceConfig, PersistentDht};
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig, ListenerMode,
     ListenerOptions, ManagedTorrent, Session, SessionOptions, SessionPersistenceConfig,
@@ -126,9 +127,38 @@ fn engine_slot() -> &'static Mutex<Option<Arc<Engine>>> {
     ENGINE.get_or_init(|| Mutex::new(None))
 }
 
+/// The DHT keeps its port and known nodes in `file` (librqbit's own place when None). It insists
+/// on the port it had last time, but another program may have that now, or Windows may have
+/// reserved it (error 10013, and the reserved ranges move). Then a random port is used. This is
+/// settled before starting: a session that fails to start keeps its other ports open.
+fn dht_config(file: Option<PathBuf>) -> DhtSessionConfig {
+    let saved = file.clone().or_else(|| PersistentDht::default_persistence_filename().ok());
+    let blocked = saved.and_then(|f| saved_dht_port(&f)).is_some_and(|port| !udp_port_free(port));
+    DhtSessionConfig {
+        port: blocked.then_some(0),
+        persistence: Some(DhtPersistenceConfig { config_filename: file, ..Default::default() }),
+        ..Default::default()
+    }
+}
+
+fn saved_dht_port(file: &Path) -> Option<u16> {
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        addr: std::net::SocketAddr,
+    }
+    let saved: Saved = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    Some(saved.addr.port())
+}
+
+/// The DHT listens on IPv4 and IPv6 at once, so both must be free.
+fn udp_port_free(port: u16) -> bool {
+    std::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, port)).is_ok()
+        && std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).is_ok()
+}
+
 fn session_options(plan: &torrent_map::SessionPlan, blocklist: Option<&str>, persistence_dir: &Path) -> SessionOptions {
     SessionOptions {
-        dht: Some(DhtSessionConfig::default()),
+        dht: Some(dht_config(None)),
         listen: Some(ListenerOptions {
             mode: ListenerMode::TcpAndUtp,
             listen_addr: (Ipv6Addr::UNSPECIFIED, plan.listen_port).into(),
@@ -1657,6 +1687,23 @@ mod tests {
         assert_eq!(moved.len(), 1, "{moved:?}");
         session.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn dht_file(name: &str, port: u16) -> PathBuf {
+        let file = std::env::temp_dir().join(format!("spool-dht-{name}-{}.json", std::process::id()));
+        std::fs::write(&file, format!(r#"{{"addr":"[::]:{port}","table":null}}"#)).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_remembered_dht_port_that_is_blocked_is_not_used_again() {
+        let taken = std::net::UdpSocket::bind("[::]:0").unwrap();
+        let file = dht_file("taken", taken.local_addr().unwrap().port());
+        assert_eq!(dht_config(Some(file.clone())).port, Some(0), "a random port was not chosen");
+        drop(taken);
+        assert_eq!(dht_config(Some(file.clone())).port, None, "a free port should be kept");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(dht_config(Some(file)).port, None);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

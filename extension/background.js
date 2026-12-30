@@ -916,6 +916,29 @@ function saveHandovers() {
 
 function resumeInBrowser(id) {
   chrome.downloads.resume(id).catch(() => {});
+  letBrowserName(id);
+}
+
+// With "Ask where to save each file" on, the browser opens its Save As window as soon as it names
+// a file, next to Spool's own. So the naming waits while Spool is taking the file; if the file
+// goes back to the browser, it asks then. (Chrome waits 15 seconds at most, then asks anyway.)
+const taking = new Set(); // browser downloads Spool is taking
+const naming = new Map(); // browser download id -> lets the browser name it
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  if (!taking.has(item.id)) return;
+  naming.set(item.id, suggest);
+  return true; // answered later
+});
+
+function letBrowserName(id) {
+  taking.delete(id);
+  const suggest = naming.get(id);
+  naming.delete(id);
+  try {
+    suggest?.();
+  } catch {
+    // the browser stopped waiting
+  }
 }
 
 async function giveBackAll() {
@@ -970,6 +993,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
   // Nothing slow before the pause: a small file is finished in a moment.
   if (!(await spoolRunning()) || !appCatch || siteSkipped(appSkip, url, item.referrer)) return;
   let paused = true;
+  taking.add(item.id);
   try {
     await chrome.downloads.pause(item.id);
   } catch {
@@ -984,6 +1008,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
     // a stray % in the address: use it as it is
   }
   if (!paused) {
+    letBrowserName(item.id);
     if (popupHidden) tellTab(tabId, { type: 'BROWSER_SAVED', name });
     return;
   }
@@ -1030,6 +1055,8 @@ async function settleHandovers(appJobs) {
     const taken = j && ((j.status === 'downloading' && j.downloaded > 0) || j.status === 'done' || j.status === 'scheduled');
     if (taken || declined) {
       chrome.downloads.cancel(id).then(() => chrome.downloads.erase({ id })).catch(() => {});
+      taking.delete(id);
+      naming.delete(id);
     } else if (!j || j.status === 'error') {
       resumeInBrowser(id);
       tellTab(h.tabId, { type: 'HANDBACK', name: h.name });
